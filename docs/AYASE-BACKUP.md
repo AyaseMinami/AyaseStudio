@@ -29,7 +29,7 @@
 
 相同 ID 是冲突依据，不根据同名、同地址或实际模型名称猜测对象等价。合并不会用备份内容更新已有连接，包括密钥。缺失的助手／对话／文件引用、损坏资源或格式不支持会拒绝；旧来源标记可以保留已删除对象的历史 ID。当前助手、对话和资源在导出时必须可读取；缺失附件／背景不会静默略过，也不会下载 URL 或读取来源路径。
 
-绘图区域单独处理：设置包含 aspectRatio、resolution、modelId、OpenAI size／quality、可选 Gemini temperature／safetyThreshold／outputMode、count、concurrency、completionSound 和可选 reusedProtocol；预设只包含 id、name、content、createdAt、updatedAt，正文空白原样保留，同名预设按不同 ID 独立保存。合并保留同 ID 预设并追加新 ID；另存副本分配新预设 ID，两者保留本机绘图设置。替换仅处理实际包含的类别：预设空数组表示清空预设，设置补丁保留当前草稿 prompt、references 和其他本机字段；没有当前草稿时创建空提示词、无参考图的草稿，不创建任务。旧文件或缺失类别均保留本机对应数据。
+绘图区域单独处理：设置包含 aspectRatio、resolution、modelId、OpenAI size／quality／可选输出格式参数、可选 Gemini temperature／safetyThreshold／outputMode／thinkingLevel／background、Grok／Seedream 参数组、count、concurrency、completionSound 和可选 reusedProtocol；预设只包含 id、name、content、createdAt、updatedAt，正文空白原样保留，同名预设按不同 ID 独立保存。合并保留同 ID 预设并追加新 ID；另存副本分配新预设 ID，两者保留本机绘图设置。替换仅处理实际包含的类别：预设空数组表示清空预设，设置补丁保留当前草稿 prompt、references 和其他本机字段；没有当前草稿时创建空提示词、无参考图的草稿，不创建任务。旧文件或缺失类别均保留本机对应数据。
 
 绘图模型通过连接／模型 ID 映射，必须解析为绘图协议，否则取消导入设置中的选择并提示手动选择。共享连接替换可能影响保留的草稿及历史目标；预览比较历史冻结的供应商／连接 ID、协议、地址和实际上游模型 ID 并报告变化，不改写历史、不猜测替代、不发请求。任务／批次、成果、图片和原生未决保存日志始终保留；备份不绑定参考图，跨设备使用时需自行选择输入图片，恢复资源计划不读写或删除绘图文件。
 
@@ -39,7 +39,7 @@
 
 UTF-8 JSON 外层：`format: ayase-studio-envelope`、`version: 1`、`encrypted` 和 `payload`。明文 payload 是含 `document`（JSON 文本）和 `sha256` 的容器。新文档为 `format: ayase-studio-backup`、`version: 5`、创建时间、导出选项、显式表数据、允许的偏好、可选连接、独立 `searchSettings`、可选 `drawing`、资源清单及 `compatibility`。旧 v3/v4/v5 的 `searchSettings` 继续接受 `version: 2` 和 `exaMcp`／`exaApi` 两组配置；v4/v5 在原始搜索模块 v3 声明下接受 `version: 3`（Tavily／智谱），在原始搜索模块 v4 声明下使用 `version: 4`（增加 DeepSeek 配置与会话、历史中的 `deepseek` provider 标识）。每组 profile 为 `version: 1`，含 HTTPS `baseUrl`、1–10 `numResults`，以及包含凭据时的独立 `apiKey`；新增服务还含 `enabled`（Tavily／智谱另含深度／引擎枚举）。未包含凭据时所有 Key 省略。v2 同字段仍是原来的单 MCP 配置。配置不会混入普通偏好或消息记录。资源清单逐项包含 ID、MIME、原始大小、Base64 字节和 SHA-256；头像 Blob 以受约束标记引用清单。原生引用仅允许专用目录中的规范 UUID v4 文件名；恢复时重映射。备份不是整目录归档，也不直接复制原始 localStorage。
 
-v5 的 `compatibility` 必须包含 `minimumReaderVersion: 5`、`requiredCapabilities`（当前为空）和 `modules`。基础七模块为 `chat`、`session`、`workspace`、`avatars`、`appearance`、`connections`、`search`，`drawing.settings` 和 `drawing.presets` 存在时分别增加 `drawingSettings` 和 `drawingPresets`，内容与模块声明必须一致。两类独立可选，缺失不表示空数据，非空 `drawing` 至少包含一类；新导出明确包含设置及预设，即使预设为空数组。每个模块声明 `version`、`minimumReaderVersion` 和 `requiredCapabilities`。当前连接 v6（最低读者 6，本机记录仍 v3）、搜索 v5／最低读者 5、chat v4／最低读者 4、外观 v5／最低读者 5（含全局 `fontScale`）、绘图设置 v5／最低读者 5、绘图预设及其余模块 v1；Dexie schema 当前为 v9。旧绘图设置模块 v1 继续读取，但不能声明新增 Gemini 组。旧 v4 仍固定原七模块、最低文档读者 4，不接受绘图区或绘图模块。未知模块、未知必需能力、超出最低读者要求或不支持结构都拒绝并提示升级。
+v5 的 `compatibility` 必须包含 `minimumReaderVersion: 5`、`requiredCapabilities`（当前为空）和 `modules`。基础七模块为 `chat`、`session`、`workspace`、`avatars`、`appearance`、`connections`、`search`，`drawing.settings` 和 `drawing.presets` 存在时分别增加 `drawingSettings` 和 `drawingPresets`，内容与模块声明必须一致。两类独立可选，缺失不表示空数据，非空 `drawing` 至少包含一类；新导出明确包含设置及预设，即使预设为空数组。每个模块声明 `version`、`minimumReaderVersion` 和 `requiredCapabilities`。当前连接 v6（最低读者 6，本机记录仍 v3）、搜索 v5／最低读者 5、chat v4／最低读者 4、外观 v5／最低读者 5（含全局 `fontScale`）、绘图设置 v6／最低读者 6、绘图预设及其余模块 v1；Dexie schema 当前为 v9。旧绘图设置模块 v1–v5 继续读取，但不能夹带超出各自声明版本的新增字段（如 v1 不能含 Gemini 组，低于 v4 不能含 `thinkingLevel`，低于 v6 不能含 `8K` 分辨率或 `gemini.background`）。旧 v4 仍固定原七模块、最低文档读者 4，不接受绘图区或绘图模块。未知模块、未知必需能力、超出最低读者要求或不支持结构都拒绝并提示升级。
 
 #107 新回复保存逐请求的 Token、缓存与耗时统计，聊天备份包括这些指标及轮次历史，旧消息缺失时仍保持缺失。该字段要求原始 chat 模块声明支持 v2；旧模块无统计兼容，不将未知指标静默丢弃或在重标版本后伪装支持。它不包含凭据、地址或资源引用。详情见 [#107 数据与验收记录](ISSUE-107-IMPLEMENTATION.md)。
 

@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { createGeminiImageTransport, ImageGenerationError, parseGeminiImages } from "./geminiImage";
+import { MAX_IMAGE_BYTES, MAX_IMAGE_RESPONSE_BODY_BYTES } from "./imageResponse";
 import type { DrawingParameters } from "./types";
 import { geminiSafetyCategories, geminiSafetyThresholds } from "./geminiOptions";
 
@@ -42,9 +43,44 @@ describe("Gemini image protocol", () => {
     await createGeminiImageTransport(fetcher).generate({ ...parameters, gemini: { temperature } }, "test", new AbortController().signal);
     expect(JSON.parse(fetcher.mock.calls[0][1].body).generationConfig.temperature).toBe(temperature);
   });
+  it.each(["transparent", "opaque"] as const)("maps background-only %s without aspectRatio or imageSize", async background => {
+    const fetcher = vi.fn().mockResolvedValue(new Response(JSON.stringify(body)));
+    await createGeminiImageTransport(fetcher).generate({ ...parameters, modelId: "gemini-nano-banana-3", aspectRatio: "auto", resolution: "auto", gemini: { background } }, "test", new AbortController().signal);
+    const request = JSON.parse(fetcher.mock.calls[0][1].body);
+    expect(request.generationConfig.imageConfig).toEqual({ background: background.toUpperCase() });
+    expect(request.generationConfig).not.toHaveProperty("maxOutputTokens");
+    expect(fetcher).toHaveBeenCalledOnce();
+  });
+  it("maps 8K, TRANSPARENT background, and HIGH thinking on gemini-nano-banana-3 without maxOutputTokens", async () => {
+    const fetcher = vi.fn().mockResolvedValue(new Response(JSON.stringify({ candidates: [{ finishReason: "STOP", content: { parts: [
+      { inlineData: { mimeType: "image/png", data: "AQID" } },
+      { inlineData: { mimeType: "image/jpeg", data: "BAUG" } },
+    ] } }] })));
+    const result = await createGeminiImageTransport(fetcher).generate({
+      ...parameters, modelId: "gemini-nano-banana-3", aspectRatio: "1:8", resolution: "8K",
+      gemini: { thinkingLevel: "high", background: "transparent" },
+    }, "test", new AbortController().signal);
+    expect(result).toEqual([{ mime: "image/png", data: "AQID" }, { mime: "image/jpeg", data: "BAUG" }]);
+    expect(fetcher.mock.calls[0][0]).toBe("https://example.test/v1beta/models/gemini-nano-banana-3:generateContent");
+    const request = JSON.parse(fetcher.mock.calls[0][1].body);
+    expect(request.generationConfig).toEqual({
+      candidateCount: 1, responseModalities: ["TEXT", "IMAGE"],
+      thinkingConfig: { thinkingLevel: "HIGH" },
+      imageConfig: { aspectRatio: "1:8", imageSize: "8K", background: "TRANSPARENT" },
+    });
+    expect(request.generationConfig).not.toHaveProperty("maxOutputTokens");
+  });
+  it("surfaces redacted error with zero parameter removal or retry when an older model rejects 8K/background", async () => {
+    const fetcher = vi.fn().mockResolvedValue(new Response("Unsupported imageSize 8K for gemini-nano-banana-2.1 synthetic-secret", { status: 400 }));
+    await expect(createGeminiImageTransport(fetcher).generate({
+      ...parameters, modelId: "gemini-nano-banana-2.1", resolution: "8K", gemini: { background: "transparent" },
+    }, "synthetic-secret", new AbortController().signal)).rejects.toMatchObject({ outcome: "failed", category: "rejected", httpStatus: 400 });
+    expect(fetcher).toHaveBeenCalledOnce();
+  });
   it.each([null, [], { temperature: -0.1 }, { temperature: 2.1 }, { temperature: Infinity }, { temperature: NaN },
     { temperature: "1" }, { temperature: undefined }, { safetyThreshold: "automatic" }, { outputMode: "TEXT" }, { unknown: true },
-    { thinkingLevel: "low" }, { thinkingLevel: "HIGH" }, { thinkingLevel: null }, { thinkingLevel: undefined }, { thinkingLevel: 1 }])
+    { thinkingLevel: "low" }, { thinkingLevel: "HIGH" }, { thinkingLevel: null }, { thinkingLevel: undefined }, { thinkingLevel: 1 },
+    { background: "auto" }, { background: "TRANSPARENT" }, { background: "OPAQUE" }, { background: null }, { background: undefined }, { background: 1 }])
     ("rejects invalid Gemini settings before dispatch: %j", async gemini => {
       const fetcher = vi.fn();
       await expect(createGeminiImageTransport(fetcher).generate({ ...parameters, gemini } as DrawingParameters,
@@ -76,7 +112,7 @@ describe("Gemini image protocol", () => {
   it("keeps Gemini output count and aggregate byte budgets after normalization", () => {
     const result = (data: string[]) => ({ candidates: [{ content: { parts: data.map(data => ({ inlineData: { mimeType: "image/png", data } })) } }] });
     expect(() => parseGeminiImages(result(Array.from({ length: 9 }, () => "AQ\r\nID")))).toThrow(ImageGenerationError);
-    const maximum = "A".repeat(Math.ceil(32 * 1024 * 1024 / 3) * 4 - 1) + "=";
+    const maximum = "A".repeat(Math.ceil(MAX_IMAGE_BYTES / 3) * 4);
     expect(parseGeminiImages(result([maximum, maximum]))).toHaveLength(2);
     expect(() => parseGeminiImages(result([maximum, maximum, "AA=="]))).toThrow(ImageGenerationError);
   });
@@ -129,7 +165,7 @@ describe("Gemini image protocol", () => {
     expect(fetcher).toHaveBeenCalledOnce();
   });
   it("rejects malformed JSON and excessive body headers without requesting again", async () => {
-    for (const response of [new Response("{broken"), new Response("{}", { headers: { "content-length": String(100 * 1024 * 1024) } })]) {
+    for (const response of [new Response("{broken"), new Response("{}", { headers: { "content-length": String(MAX_IMAGE_RESPONSE_BODY_BYTES + 1) } })]) {
       const fetcher = vi.fn().mockResolvedValue(response);
       await expect(createGeminiImageTransport(fetcher).generate(parameters, "test", new AbortController().signal)).rejects.toBeInstanceOf(ImageGenerationError);
       expect(fetcher).toHaveBeenCalledOnce();

@@ -5,9 +5,10 @@ export class ImageGenerationError extends Error {
     readonly category?: DrawingDiagnostic["category"], readonly httpStatus?: number) { super(message); }
 }
 
-const maxBodyBytes = 90 * 1024 * 1024;
-const maxImageBytes = 32 * 1024 * 1024;
-const maxEncodedImageLength = Math.ceil(maxImageBytes / 3) * 4;
+export const MAX_IMAGE_BYTES = 96 * 1024 * 1024;
+export const MAX_TASK_IMAGE_BYTES = 192 * 1024 * 1024;
+export const MAX_IMAGE_RESPONSE_BODY_BYTES = 260 * 1024 * 1024;
+const maxEncodedImageLength = Math.ceil(MAX_IMAGE_BYTES / 3) * 4;
 const base64Alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 
 /** Normalize only the pinned relay's CR/LF and image data-URL wrappers, before native byte validation. */
@@ -31,7 +32,7 @@ export function normalizeImageResponseData(raw: unknown, mime: unknown): { data:
     throw new ImageGenerationError("绘图服务返回了无效或过大的图片。");
   }
   const bytes = data.length / 4 * 3 - padding;
-  if (bytes > maxImageBytes) throw new ImageGenerationError("绘图结果超出本地保存限制。");
+  if (bytes > MAX_IMAGE_BYTES) throw new ImageGenerationError("绘图结果超出本地保存限制。");
   return { data, bytes };
 }
 
@@ -52,7 +53,7 @@ export function normalizeVerifiedImageResponseData(raw: unknown, declaredMime?: 
 }
 
 export async function readBoundedImageResponse(response: Response, signal: AbortSignal): Promise<string> {
-  if (Number(response.headers.get("content-length")) > maxBodyBytes) {
+  if (Number(response.headers.get("content-length")) > MAX_IMAGE_RESPONSE_BODY_BYTES) {
     await response.body?.cancel().catch(() => undefined);
     throw new ImageGenerationError("绘图响应过大。");
   }
@@ -67,7 +68,7 @@ export async function readBoundedImageResponse(response: Response, signal: Abort
       const item = await reader.read();
       if (item.done) break;
       size += item.value.byteLength;
-      if (size > maxBodyBytes) throw new ImageGenerationError("绘图响应过大。");
+      if (size > MAX_IMAGE_RESPONSE_BODY_BYTES) throw new ImageGenerationError("绘图响应过大。");
       text += decoder.decode(item.value, { stream: true });
     }
     if (signal.aborted) throw new ImageGenerationError("请求已停止，服务端结果未知。", "unknown");

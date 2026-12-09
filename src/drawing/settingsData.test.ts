@@ -40,7 +40,8 @@ describe("drawing settings data boundary", () => {
   });
   it.each([null, [], { temperature: NaN }, { temperature: Infinity }, { temperature: -0.1 }, { temperature: 2.1 },
     { temperature: "1" }, { temperature: undefined }, { safetyThreshold: "UNKNOWN" }, { outputMode: "TEXT" },
-    { apiKey: "synthetic" }, { futureSafety: true }, { thinkingLevel: "low" }, { thinkingLevel: "auto" }, { thinkingLevel: null }, { thinkingLevel: undefined }])("rejects invalid Gemini options %j without changing source", gemini => {
+    { apiKey: "synthetic" }, { futureSafety: true }, { thinkingLevel: "low" }, { thinkingLevel: "auto" }, { thinkingLevel: null }, { thinkingLevel: undefined },
+    { background: "auto" }, { background: "TRANSPARENT" }, { background: "OPAQUE" }, { background: null }, { background: undefined }, { background: 1 }])("rejects invalid Gemini options %j without changing source", gemini => {
     const raw = { gemini }, before = structuredClone(raw);
     expect(() => readDrawingSettingsData(raw)).toThrow(DataContractError);
     expect(raw).toEqual(before);
@@ -82,7 +83,16 @@ describe("drawing settings data boundary", () => {
       modelId: "synthetic-image", modelName: "synthetic-image", configuredModelId: "m", providerId: "p", connectionId: "c", size, quality: "auto" })).toThrow();
   });
 
-  it.each([null, [], "settings", { aspectRatio: "5:7" }, { resolution: "8K" }, { modelId: "" }, { modelId: 1 },
+  it.each(["transparent", "opaque"] as const)("retains 8K resolution and Gemini %s background without mutating source", background => {
+    const raw = { aspectRatio: "1:8", resolution: "8K", gemini: { thinkingLevel: "high" as const, background } };
+    const before = structuredClone(raw);
+    const read = readDrawingSettingsData(raw);
+    expect(read).toMatchObject({ aspectRatio: "1:8", resolution: "8K", gemini: { thinkingLevel: "high", background } });
+    expect(readDrawingSettingsData(read)).toEqual(read);
+    expect(projectDrawingSettings({ ...initialDrawingDraft, ...raw })).toEqual(read);
+    expect(raw).toEqual(before);
+  });
+  it.each([null, [], "settings", { aspectRatio: "5:7" }, { resolution: "16K" }, { modelId: "" }, { modelId: 1 },
     { modelId: "constructor" }, { modelId: "x".repeat(513) }, { modelId: undefined }, { count: 0 }, { count: 100 },
     { count: 1.5 }, { count: NaN }, { concurrency: 0 }, { concurrency: 5 }, { concurrency: Infinity }, { completionSound: "true" },
     { reusedProtocol: "openai-chat" }, { openai: null }, { openai: [] }, { openai: { size: 1024 } },

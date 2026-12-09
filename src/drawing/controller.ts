@@ -1,6 +1,6 @@
 import type { ConnectionSettingsState } from "../chat/settings";
 import { getDrawingTarget } from "../chat/settings";
-import { ImageGenerationError, validateDrawingParameters } from "./geminiImage";
+import { drawingAspectRatios, drawingResolutions, ImageGenerationError, validateDrawingParameters } from "./geminiImage";
 import { openAIDrawingParameters, validOpenAIDrawingOptions, validateOpenAIImagesParameters } from "./openaiImages";
 import { initialGrokDrawingOptions, validGrokDrawingOptions, validateGrokImagesParameters } from "./grokImages";
 import { initialSeedreamDrawingOptions, validSeedreamDrawingOptions, validateSeedreamImagesParameters } from "./seedreamImages";
@@ -50,6 +50,14 @@ export class UnsavedDrawingImagesError extends Error {}
 
 interface ActiveDrawing { controller: AbortController; sent: boolean; saving: boolean; references: DrawingReference[] }
 const unfinished = (task: DrawingTask) => ["queued", "preparing", "dispatching", "running", "saving"].includes(task.status);
+class PermanentSaveValidationError extends Error {}
+function permanentSaveError(error: unknown): string | undefined {
+  const code = typeof error === "string" ? error : error instanceof Error ? error.message
+    : error && typeof error === "object" && "code" in error && typeof error.code === "string" ? error.code : undefined;
+  if (code === "drawing-too-large") return "绘图结果超出本地保存限制（体积或像素超限），已中止保存；不会自动重发。";
+  if (code === "drawing-corrupt") return "绘图服务返回的图片内容损坏或格式不受支持，已中止保存；不会自动重发。";
+  return undefined;
+}
 
 function validateOwnership(saved: DrawingSnapshot): void {
   const fields = (value: object, policy: object) => {
@@ -80,6 +88,8 @@ function validateOwnership(saved: DrawingSnapshot): void {
     if (item.protocol === "openai-images" && (item.outputFormat ?? "png") !== "png" && item.references?.length) throw new Error("Unsupported OpenAI reference format");
     for (const [key, value] of Object.entries(item)) if (!["references", "gemini", "frameCount", "frameDurationMs"].includes(key) && value !== undefined && typeof value !== "string")
       throw new Error("Invalid drawing parameter structure");
+    if (item.protocol === "gemini-image" && (!(drawingAspectRatios as readonly string[]).includes(item.aspectRatio)
+      || !(drawingResolutions as readonly string[]).includes(item.resolution))) throw new Error("Invalid Gemini drawing settings");
     if ("gemini" in item && item.gemini !== undefined && (item.protocol !== "gemini-image" || !validGeminiDrawingOptions(item.gemini))) throw new Error("Invalid Gemini drawing settings");
     item.references?.forEach(value => reference(value));
   };
@@ -220,8 +230,13 @@ export class DrawingController {
       || Object.keys(draft.openai).some(key => !Object.prototype.hasOwnProperty.call(dataPolicies.drawingOpenai, key)))) {
       this.publish({ error: "OpenAI 绘图格式或参数无效，请检查输出格式、帧数与帧时长。" }); return;
     }
+    if (!(drawingAspectRatios as readonly string[]).includes(draft.aspectRatio)
+      || !(drawingResolutions as readonly string[]).includes(draft.resolution)) {
+      this.publish({ error: "绘图参数无效，请重新选择宽高比和分辨率。" });
+      return;
+    }
     if (draft.gemini !== undefined && !validGeminiDrawingOptions(draft.gemini)) {
-      this.publish({ error: "Gemini 高级参数无效，请检查温度、安全阈值和输出模式。" });
+      this.publish({ error: "Gemini 高级参数无效，请检查思考强度、温度、安全阈值、输出模式和背景。" });
       return;
     }
     if ((draft.grok !== undefined && !validGrokDrawingOptions(draft.grok)) || (draft.seedream !== undefined && !validSeedreamDrawingOptions(draft.seedream))) {
@@ -710,15 +725,18 @@ export class DrawingController {
       try { await this.saveTask(task); } catch { /* dispatching remains conservative on restart */ }
       await this.commitImages(task, images);
     } catch (error) {
-        const status = active.saving ? "save-failed" : active.controller.signal.aborted ? active.sent ? "unknown" : "cancelled"
+        const permanent = active.saving && error instanceof PermanentSaveValidationError ? error.message : undefined;
+        if (permanent) this.unsaved.delete(task.id);
+        const status = permanent ? "failed"
+          : active.saving ? "save-failed" : active.controller.signal.aborted ? active.sent ? "unknown" : "cancelled"
           : error instanceof ImageGenerationError ? error.outcome : active.sent ? "unknown" : "failed";
         task = { ...task, status, updatedAt: this.now(), finishedAt: this.now(),
-          recovery: active.saving ? await this.inspectRecovery(task) : undefined,
-          diagnostic: { category: active.saving ? "local-file" : active.controller.signal.aborted ? "cancelled"
+          recovery: active.saving && !permanent ? await this.inspectRecovery(task) : undefined,
+          diagnostic: { category: permanent ? "invalid-response" : active.saving ? "local-file" : active.controller.signal.aborted ? "cancelled"
             : error instanceof ImageGenerationError ? error.category ?? (error.outcome === "unknown" ? "network-unknown" : active.sent ? "invalid-response" : "configuration") : active.sent ? "network-unknown" : "local-state",
             ...(error instanceof ImageGenerationError && error.httpStatus ? { httpStatus: error.httpStatus } : {}) },
-          error: active.saving ? "图片已返回，但本地保存未完成。请检查任务原输出目录的磁盘连接、空间和写入权限，再重试本地保存；不会重新请求服务。更改输出目录仅影响新任务。若暂存也失败，图片仅在内存，退出后可能丢失。"
-          : error instanceof ImageGenerationError ? error.message : active.sent ? "请求结果未知；不会自动重发。" : "本地任务登记失败，未发起生成请求。" };
+          error: permanent ?? (active.saving ? "图片已返回，但本地保存未完成。请检查任务原输出目录的磁盘连接、空间和写入权限，再重试本地保存；不会重新请求服务。更改输出目录仅影响新任务。若暂存也失败，图片仅在内存，退出后可能丢失。"
+          : error instanceof ImageGenerationError ? error.message : active.sent ? "请求结果未知；不会自动重发。" : "本地任务登记失败，未发起生成请求。") };
         this.publish({ error: task.error ?? null });
         try { await this.saveTask(task); }
         catch { this.publish({ tasks: [task, ...this.state.tasks.filter(item => item.id !== task.id)], error: "任务状态保存失败；重启后会按已有记录保守恢复。" }); }
@@ -733,8 +751,14 @@ export class DrawingController {
   private async commitImages(task: DrawingTask, images: (DrawingImageInput | null)[] | null): Promise<void> {
     let files = await this.dependencies.files.recover(task.id);
     if (!files && images) {
-      if (images.every((image): image is DrawingImageInput => image !== null)) files = await this.dependencies.files.save(task.id, images);
-      else if (this.dependencies.files.resumeRecovery) files = await this.dependencies.files.resumeRecovery(task.id,
+      if (images.every((image): image is DrawingImageInput => image !== null)) {
+        try { files = await this.dependencies.files.save(task.id, images); }
+        catch (error) {
+          const message = permanentSaveError(error);
+          if (message) throw new PermanentSaveValidationError(message);
+          throw error;
+        }
+      } else if (this.dependencies.files.resumeRecovery) files = await this.dependencies.files.resumeRecovery(task.id,
         images.flatMap((image, index) => image ? [{ index, image }] : []));
     }
     if (!files?.length) throw new Error("No local images");
@@ -772,8 +796,12 @@ export class DrawingController {
         const saving: DrawingTask = { ...task, status: "saving", updatedAt: this.now(), error: undefined };
         await this.saveTask(saving);
         await this.commitImages(saving, this.unsaved.get(id) ?? null);
-      } catch {
-        const failed: DrawingTask = { ...task, status: "save-failed", updatedAt: this.now(), recovery: await this.inspectRecovery(task), diagnostic: { category: "local-file" }, error: "本地保存仍未完成；原始响应丢失时无法恢复，未重新请求服务。" };
+      } catch (error) {
+        const permanent = error instanceof PermanentSaveValidationError ? error.message : undefined;
+        if (permanent) this.unsaved.delete(id);
+        const failed: DrawingTask = { ...task, status: permanent ? "failed" : "save-failed", updatedAt: this.now(),
+          ...(permanent ? { finishedAt: this.now(), recovery: undefined, diagnostic: { category: "invalid-response" as const }, error: permanent }
+            : { recovery: await this.inspectRecovery(task), diagnostic: { category: "local-file" as const }, error: "本地保存仍未完成；原始响应丢失时无法恢复，未重新请求服务。" }) };
         this.publish({ error: failed.error ?? null });
         try { await this.saveTask(failed); } catch {
           this.publish({ tasks: [failed, ...this.state.tasks.filter(item => item.id !== id)], error: "任务状态保存失败，请重启后检查。" });

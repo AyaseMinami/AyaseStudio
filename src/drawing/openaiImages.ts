@@ -1,6 +1,6 @@
 import type { FetchLike } from "../chat/types";
 import { resolveOpenAIImagesEndpoint } from "../chat/urlResolution";
-import { ImageGenerationError, normalizeImageResponseData, readBoundedImageResponse } from "./imageResponse";
+import { ImageGenerationError, MAX_TASK_IMAGE_BYTES, normalizeImageResponseData, readBoundedImageResponse } from "./imageResponse";
 import type { DrawingImageInput, DrawingParameters, ImageGenerationTransport, OpenAIDrawingOptions } from "./types";
 
 export const openAIImageQualities = ["auto", "low", "medium", "high", "xhigh", "max"] as const;
@@ -65,7 +65,7 @@ export function parseOpenAIImages(value: unknown, fallbackFormat: "png" | "svg" 
     const mime = format === "svg" ? "image/svg+xml" : `image/${format}`;
     const normalized = normalizeImageResponseData(data, mime);
     totalBytes += normalized.bytes;
-    if (totalBytes > 64 * 1024 * 1024) throw new ImageGenerationError("绘图结果超出本地保存限制。");
+    if (totalBytes > MAX_TASK_IMAGE_BYTES) throw new ImageGenerationError("绘图结果超出本地保存限制。");
     return { mime, data: normalized.data };
   });
 }

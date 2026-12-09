@@ -58,9 +58,9 @@ describe("verified JSON image responses", () => {
     const prefix = btoa(String.fromCharCode(137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 0));
     const make = (bytes: number) => prefix + "A".repeat(Math.floor((bytes - 12) / 3) * 4)
       + ((bytes - 12) % 3 === 1 ? "AA==" : (bytes - 12) % 3 === 2 ? "AAA=" : "");
-    const maximum = make(32 * mib);
+    const maximum = make(96 * mib);
     expect(parseJSONImages({ data: [{ b64_json: maximum }, { b64_json: maximum }] })).toHaveLength(2);
-    expect(() => parseJSONImages({ data: [{ b64_json: make(32 * mib + 1) }] })).toThrow();
+    expect(() => parseJSONImages({ data: [{ b64_json: make(96 * mib + 1) }] })).toThrow();
     expect(() => parseJSONImages({ data: [{ b64_json: maximum }, { b64_json: maximum }, { b64_json: png }] })).toThrow();
   });
 });
@@ -103,7 +103,7 @@ describe.each(adapters)("$name dispatch safety", ({ create, parameters }) => {
     }
   });
   it("rejects excessive content length before reading", async () => {
-    const cancel = vi.fn(), fetch = vi.fn().mockResolvedValue(new Response(new ReadableStream({ cancel }), { headers: { "content-length": String(90 * mib + 1) } }));
+    const cancel = vi.fn(), fetch = vi.fn().mockResolvedValue(new Response(new ReadableStream({ cancel }), { headers: { "content-length": String(260 * mib + 1) } }));
     await redacted(create(fetch).generate(parameters, "test", signal()));
     expect(cancel).toHaveBeenCalledOnce(); expect(fetch).toHaveBeenCalledOnce();
   });
@@ -111,7 +111,7 @@ describe.each(adapters)("$name dispatch safety", ({ create, parameters }) => {
     const cancel = vi.fn(), chunk = new Uint8Array(mib).fill(32); let chunks = 0;
     const fetch = vi.fn().mockResolvedValue(new Response(new ReadableStream({ pull(controller) { chunks++; controller.enqueue(chunk); }, cancel }, { highWaterMark: 0 })));
     await redacted(create(fetch).generate(parameters, "test", signal()));
-    expect(chunks).toBe(91); expect(cancel).toHaveBeenCalledOnce(); expect(fetch).toHaveBeenCalledOnce();
+    expect(chunks).toBe(261); expect(cancel).toHaveBeenCalledOnce(); expect(fetch).toHaveBeenCalledOnce();
   });
   it("sends nothing if already cancelled and classifies cancellation after dispatch as unknown", async () => {
     const controller = new AbortController(), fetch = vi.fn(); controller.abort();

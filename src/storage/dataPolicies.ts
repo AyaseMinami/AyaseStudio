@@ -94,7 +94,7 @@ export const dataPolicies = {
   drawingGrok: { modelVersion: "backup", aspectRatio: "backup", resolution: "backup", quality: "backup" } satisfies FieldPolicy<NonNullable<DrawingDraft["grok"]>>,
   drawingSeedream: { modelVersion: "backup", size: "backup", outputFormat: "backup", watermark: "backup" } satisfies FieldPolicy<NonNullable<DrawingDraft["seedream"]>>,
   drawingOpenai: { size: "backup", quality: "backup", outputFormat: "backup", svgModel: "backup", frameCount: "backup", frameDurationMs: "backup" } satisfies FieldPolicy<NonNullable<DrawingDraft["openai"]>>,
-  drawingGemini: { temperature: "backup", safetyThreshold: "backup", outputMode: "backup", thinkingLevel: "backup" } satisfies FieldPolicy<GeminiDrawingOptions>,
+  drawingGemini: { temperature: "backup", safetyThreshold: "backup", outputMode: "backup", thinkingLevel: "backup", background: "backup" } satisfies FieldPolicy<GeminiDrawingOptions>,
   drawingPresets: { id: "backup", name: "backup", content: "backup", createdAt: "backup", updatedAt: "backup" } satisfies FieldPolicy<DrawingPromptPreset>,
   drawingTasks: { id: "exclude", createdAt: "exclude", updatedAt: "exclude", status: "exclude", parameters: "exclude", error: "exclude", batchId: "exclude", queueOrder: "exclude", startedAt: "exclude", finishedAt: "exclude", sourceTaskId: "exclude", diagnostic: "exclude", recovery: "exclude" } satisfies FieldPolicy<DrawingTask>,
   drawingResults: { id: "exclude", taskId: "exclude", createdAt: "exclude", parameters: "exclude", reference: "exclude", mime: "exclude", size: "exclude", width: "exclude", height: "exclude" } satisfies FieldPolicy<DrawingResult>,

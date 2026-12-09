@@ -13,7 +13,7 @@ import { DrawingResultPreview } from "./DrawingResultPreview";
 import { drawingOutputError } from "../../drawing/outputDirectory";
 import { drawingAspectRatios, drawingResolutions } from "../../drawing/geminiImage";
 import { openAIImageQualities, openAIImageSizes } from "../../drawing/openaiImages";
-import { geminiDrawingThinkingLevels, geminiSafetyThresholds } from "../../drawing/geminiOptions";
+import { geminiDrawingBackgrounds, geminiDrawingThinkingLevels, geminiSafetyThresholds } from "../../drawing/geminiOptions";
 import { grokAspectRatios, grokResolutions, grokQualities, initialGrokDrawingOptions } from "../../drawing/grokImages";
 import { initialSeedreamDrawingOptions, seedreamModelVersions, seedreamSizesByVersion } from "../../drawing/seedreamImages";
 import type { GeminiDrawingOptions } from "../../drawing/types";
@@ -27,6 +27,13 @@ const taskLabel = (id: string) => id.slice(0, 8);
 const protocolNames: Record<DrawingProtocol, string> = {
   "gemini-image": "Gemini Image", "openai-images": "OpenAI Images", "grok-images": "Grok Images", "seedream-images": "Seedream Images",
 };
+const geminiBackgroundLabels: Record<NonNullable<GeminiDrawingOptions["background"]>, string> = {
+  transparent: "透明（TRANSPARENT）",
+  opaque: "不透明（OPAQUE）",
+};
+function geminiAdvancedSummary(gemini: GeminiDrawingOptions): string {
+  return `思考强度：${gemini.thinkingLevel ?? "模型默认"} · 温度：${gemini.temperature ?? "模型默认"} · 安全阈值：${gemini.safetyThreshold ?? "服务默认"} · 输出：${gemini.outputMode === "image" ? "仅图片" : "文字＋图片"} · 背景：${gemini.background ? geminiBackgroundLabels[gemini.background] : "模型默认"}`;
+}
 function parameterSummary(parameters: DrawingParameters): string {
   if (parameters.protocol === "seedream-images") return `版本：${parameters.modelVersion} · 尺寸：${parameters.size} · 输出格式：${parameters.outputFormat} · 水印：${parameters.watermark}`;
   if (parameters.protocol === "openai-images") {
@@ -126,6 +133,7 @@ function ResultDetails({ result }: { result: DrawingResult }) {
     <p className="drawing-result-prompt">{parameters.prompt}</p>
     <p className="drawing-muted">模型：{parameters.modelId} · 协议：{parameters.protocol}</p>
     <p className="drawing-muted">{parameterSummary(parameters)}</p>
+    {parameters.protocol === "gemini-image" && parameters.gemini && <p className="drawing-muted">{geminiAdvancedSummary(parameters.gemini)}</p>}
     <p className="drawing-muted">{parameters.modelName} · {result.width} × {result.height} · 参考图 {parameters.references?.length ?? 0} 张</p>
     <p className="drawing-muted">生成时间：<time dateTime={result.createdAt}>{result.createdAt}</time></p>
   </div>;
@@ -138,9 +146,7 @@ function TaskParameters({ task }: { task: DrawingTask }) {
     <p className="drawing-muted">模型：{parameters.modelName}（{parameters.modelId}） · 协议：{parameters.protocol}</p>
     <p className="drawing-muted">{parameterSummary(parameters)}
       {` · 参考图 ${parameters.references?.length ?? 0} 张`}</p>
-    {parameters.protocol === "gemini-image" && parameters.gemini && <p className="drawing-muted">
-      {`思考强度：${parameters.gemini.thinkingLevel ?? "模型默认"} · 温度：${parameters.gemini.temperature ?? "模型默认"} · 安全阈值：${parameters.gemini.safetyThreshold ?? "服务默认"} · 输出：${parameters.gemini.outputMode === "image" ? "仅图片" : "文字＋图片"}`}
-    </p>}
+    {parameters.protocol === "gemini-image" && parameters.gemini && <p className="drawing-muted">{geminiAdvancedSummary(parameters.gemini)}</p>}
   </div>;
 }
 
@@ -578,7 +584,10 @@ export function DrawingWorkspace({ draft, references = draft.references ?? [], p
                 <label className="drawing-field">
                   <span className="drawing-label">分辨率</span>
                   <SelectField label="分辨率" value={draft.resolution}
-                    options={drawingResolutions.map(value => ({ value, label: value === "auto" ? "自动" : value === "512" ? "512（0.5K）" : value }))}
+                    options={drawingResolutions.map(value => ({
+                      value,
+                      label: value === "auto" ? "自动" : value === "512" ? "512（0.5K）" : value === "8K" ? "8K（仅 Nano Banana 3）" : value,
+                    }))}
                     onChange={value => onDraftChange({ ...draft, resolution: value })} />
                 </label>
               </div>
@@ -615,7 +624,7 @@ export function DrawingWorkspace({ draft, references = draft.references ?? [], p
                   ? "xhigh／max 需 GPT Image 2.5 或服务支持。自定义尺寸需 GPT Image 2／2.5：边长为 16 的倍数且不超过 3840，比例在 1:3 至 3:1，总像素 655360–8294400；高于 2560 × 1440 为实验性尺寸。旧模型和中转支持范围以服务为准。"
                   : grok ? "版本契约需手动选择，不根据模型 ID 推断。画质 low／medium 和 21:9／5:2 宽高比仅支持 2.0；自动选项跟随服务默认。"
                   : seedream ? "版本契约需手动选择，不根据模型 ID 推断。尺寸选项随版本变化，也可输入宽x高；输出格式仅支持 5.0 系列。自动选项跟随服务默认。"
-                  : "Nano Banana 2.1 提供 1K／2K／4K，不支持 512；512 分辨率需 Gemini 3.1 Flash Image。1:4／4:1／1:8／8:1 需 Nano Banana 2.1、3.1 Flash 或 Flash Lite。Pro 提供 1K／2K／4K，Flash Lite 仅 1K，2.5 Flash Image 不提供分辨率选择。实际像素随比例和模型变化。"}</SettingsHelp></span>
+                  : "Nano Banana 3 提供 1K／2K／4K／8K（不支持 512）与原生透明背景；Nano Banana 2.1 提供 1K／2K／4K，不支持 512；512 分辨率需 Gemini 3.1 Flash Image。1:4／4:1／1:8／8:1 需 Nano Banana 3、Nano Banana 2.1、3.1 Flash 或 Flash Lite。Pro 提供 1K／2K／4K，Flash Lite 仅 1K，2.5 Flash Image 不提供分辨率选择。实际像素随比例和模型变化。"}</SettingsHelp></span>
               <label className="drawing-label drawing-sound">
                 <input className="ui-switch" type="checkbox" role="switch" checked={draft.completionSound ?? true} disabled={!ready || submitting}
                   onChange={event => onDraftChange({ ...draft, completionSound: event.target.checked })} /> 完成提示音
@@ -630,7 +639,7 @@ export function DrawingWorkspace({ draft, references = draft.references ?? [], p
                 <div className="drawing-advanced-columns">
                   <div className="drawing-advanced-label-cell">
                     <label className="drawing-label" htmlFor="drawing-gemini-thinking">思考强度</label>
-                    <SettingsHelp label="绘图思考强度">默认跟随模型。Nano Banana 2.1 支持 minimal／medium／high，默认 medium；3.1 Flash Image 和 Flash Lite Image 支持 minimal／high，默认 minimal。更低档位侧重速度，更高档位侧重推理；minimal 仍会思考。其他模型与中转以服务支持为准。</SettingsHelp>
+                    <SettingsHelp label="绘图思考强度">默认跟随模型。Nano Banana 3 与 Nano Banana 2.1 支持 minimal／medium／high，默认 medium；3.1 Flash Image 和 Flash Lite Image 支持 minimal／high，默认 minimal。更低档位侧重速度，更高档位侧重推理；minimal 仍会思考。其他模型与中转以服务支持为准。</SettingsHelp>
                   </div>
                   <div className="drawing-field drawing-advanced-control">
                     <SelectField id="drawing-gemini-thinking" label="Gemini 绘图思考强度" value={draft.gemini?.thinkingLevel ?? "auto"} disabled={!ready || closing}
@@ -673,6 +682,15 @@ export function DrawingWorkspace({ draft, references = draft.references ?? [], p
                     <SelectField id="drawing-gemini-output-mode" label="Gemini 输出模式" value={draft.gemini?.outputMode ?? "text-image"} disabled={!ready || closing}
                       options={[{ value: "text-image", label: "文字＋图片" }, { value: "image", label: "仅图片" }]}
                       onChange={value => { if (value === "text-image" || value === "image") setGemini({ outputMode: value }); }} />
+                  </div>
+                  <div className="drawing-advanced-label-cell">
+                    <label className="drawing-label" htmlFor="drawing-gemini-background">背景</label>
+                    <SettingsHelp label="Gemini 背景">仅 Nano Banana 3 支持。默认不发送该字段，可兼容 Nano Banana 2 系列；透明背景返回 RGBA PNG，栅格图层分解请保持默认。</SettingsHelp>
+                  </div>
+                  <div className="drawing-field drawing-advanced-control">
+                    <SelectField id="drawing-gemini-background" label="Gemini 背景" value={draft.gemini?.background ?? "auto"} disabled={!ready || closing}
+                      options={[{ value: "auto", label: "模型默认" }, { value: "transparent", label: "透明（TRANSPARENT）" }, { value: "opaque", label: "不透明（OPAQUE）" }]}
+                      onChange={value => { const background = geminiDrawingBackgrounds.find(item => item === value); if (value === "auto" || background) setGemini({ background }); }} />
                   </div>
                 </div>
               </div>}

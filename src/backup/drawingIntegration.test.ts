@@ -90,7 +90,7 @@ describe("drawing backup category integration", () => {
     await apply(t, (await decodeBackup(await encodeBackup(raw))).document);
     expect((await t.db.drawingDrafts.get("current"))?.openai).toEqual(openai);
     const exported = await createBackupDocument(await t.repository.snapshot(), { connections: false, credentials: false }, t.files);
-    expect(exported.compatibility!.modules.drawingSettings).toEqual({ version: 5, minimumReaderVersion: 5, requiredCapabilities: [] });
+    expect(exported.compatibility!.modules.drawingSettings).toEqual({ version: 6, minimumReaderVersion: 6, requiredCapabilities: [] });
     expect((await readBackupDocument(exported)).drawing!.settings!.openai).toEqual(openai);
     expect(raw).toEqual(source); await assertPrivateData(t);
   });
@@ -137,7 +137,7 @@ describe("drawing backup category integration", () => {
     expect(draft?.seedream).toEqual(mode === "replace" ? seedream : undefined);
     await assertPrivateData(t);
     const exported = await createBackupDocument(await t.repository.snapshot(), { connections: false, credentials: false }, t.files);
-    expect(exported.compatibility?.modules.drawingSettings.version).toBe(5);
+    expect(exported.compatibility?.modules.drawingSettings.version).toBe(6);
     expect(exported.compatibility?.modules.connections.version).toBe(6);
     expect((await readBackupDocument(exported)).drawing).toEqual(exported.drawing);
   });
@@ -156,7 +156,7 @@ describe("drawing backup category integration", () => {
     if (fault === "unknownProfile") (raw.drawing!.settings!.grok as any).modelVersion = "future";
     if (fault === "credential") (raw.drawing!.settings!.grok as any).apiKey = "synthetic";
     if (fault === "output") (raw.drawing!.settings!.grok as any).responseFormat = "url";
-    if (fault === "futureSecurity") { raw.compatibility!.modules.drawingSettings.version = 6; (raw.drawing!.settings!.grok as any).safetyPolicy = "unknown"; }
+    if (fault === "futureSecurity") { raw.compatibility!.modules.drawingSettings.version = 7; (raw.drawing!.settings!.grok as any).safetyPolicy = "unknown"; }
     if (fault === "protocolStamp") {
       raw.options.connections = true; raw.options.credentials = true;
       raw.connections = { version: 3, activeModelId: null, providers: [{ id: "p", name: "Synthetic", connections: [{ id: "c", name: "Images", protocol: "grok-images", baseUrl: "https://synthetic.invalid", apiKey: "synthetic", models: [] }] }] };
@@ -169,7 +169,7 @@ describe("drawing backup category integration", () => {
   it.each(["replace", "merge", "copy"] as const)("round-trips v2 Gemini controls under %s while retaining excluded local data", async mode => {
     const t = await setup(), gemini = { temperature: 0, safetyThreshold: "BLOCK_NONE" as const, outputMode: "image" as const };
     const raw = document(5, { settings: { ...importedSettings, gemini }, presets: [] });
-    expect(raw.compatibility!.modules.drawingSettings).toEqual({ version: 5, minimumReaderVersion: 5, requiredCapabilities: [] });
+    expect(raw.compatibility!.modules.drawingSettings).toEqual({ version: 6, minimumReaderVersion: 6, requiredCapabilities: [] });
     const decoded = (await decodeBackup(await encodeBackup(raw))).document;
     expect(decoded.drawing!.settings!.gemini).toEqual(gemini);
     await apply(t, decoded, mode);
@@ -190,11 +190,11 @@ describe("drawing backup category integration", () => {
     raw.drawing!.settings!.gemini = { temperature: 0, outputMode: "image" };
     if (fault === "moduleMismatch") raw.compatibility!.modules.drawingSettings = { version: 1, minimumReaderVersion: 1, requiredCapabilities: [] };
     if (fault === "unsafeFuture" || fault === "futureOutput") {
-      raw.compatibility!.modules.drawingSettings.version = 6;
+      raw.compatibility!.modules.drawingSettings.version = 7;
       (raw.drawing!.settings!.gemini as Record<string, unknown>)[fault === "unsafeFuture" ? "futureSafety" : "outputModeV2"] = "unknown";
     }
     if (fault === "openaiSafety") {
-      raw.compatibility!.modules.drawingSettings.version = 6;
+      raw.compatibility!.modules.drawingSettings.version = 7;
       (raw.drawing!.settings!.openai as Record<string, unknown>).safetyPolicy = "unknown";
     }
     if (fault === "invalidTemperature") raw.drawing!.settings!.gemini.temperature = 2.1;
@@ -268,7 +268,7 @@ describe("drawing backup category integration", () => {
 describe("drawing review regressions", () => {
   it("refuses an excluded prompt even under a forward-readable drawing settings stamp", async () => {
     const t = await setup(), raw = document();
-    raw.compatibility!.modules.drawingSettings = { version: 6, minimumReaderVersion: 5, requiredCapabilities: [] };
+    raw.compatibility!.modules.drawingSettings = { version: 7, minimumReaderVersion: 6, requiredCapabilities: [] };
     (raw.drawing!.settings as unknown as Record<string, unknown>).prompt = "excluded private text";
     const source = structuredClone(raw);
     await expect(apply(t, raw)).rejects.toThrow();
@@ -397,7 +397,7 @@ describe("drawing backup validation and rollback", () => {
     await apply(t, (await decodeBackup(await encodeBackup(raw))).document);
     expect((await t.db.drawingDrafts.get("current"))?.gemini).toEqual({ thinkingLevel });
     const exported = await createBackupDocument(await t.repository.snapshot(), { connections: false, credentials: false }, t.files);
-    expect(exported.compatibility!.modules.drawingSettings).toEqual({ version: 5, minimumReaderVersion: 5, requiredCapabilities: [] });
+    expect(exported.compatibility!.modules.drawingSettings).toEqual({ version: 6, minimumReaderVersion: 6, requiredCapabilities: [] });
     expect((await readBackupDocument(exported)).drawing!.settings!.gemini).toEqual({ thinkingLevel });
     expect(raw).toEqual(original);
     await t.repository.restore(createRestorePlan(document(), await t.repository.snapshot(), "replace"), await t.repository.snapshot(), t.files);
@@ -412,11 +412,54 @@ describe("drawing backup validation and rollback", () => {
     expect(t.files.write).not.toHaveBeenCalled(); expect(t.storage.setItem).not.toHaveBeenCalled();
     expect(await t.db.backupJournal.count()).toBe(0);
   });
+  it.each(["transparent", "opaque"] as const)("round-trips v6 8K and Gemini background %s through restore, export and old-setting replacement", async background => {
+    const t = await setup();
+    const raw = document(5, { settings: { ...importedSettings, resolution: "8K", gemini: { thinkingLevel: "high", background } }, presets: [] });
+    const original = structuredClone(raw);
+    await apply(t, (await decodeBackup(await encodeBackup(raw))).document);
+    expect(await t.db.drawingDrafts.get("current")).toMatchObject({ resolution: "8K", gemini: { thinkingLevel: "high", background } });
+    const exported = await createBackupDocument(await t.repository.snapshot(), { connections: false, credentials: false }, t.files);
+    expect(exported.compatibility!.modules.drawingSettings).toEqual({ version: 6, minimumReaderVersion: 6, requiredCapabilities: [] });
+    expect((await readBackupDocument(exported)).drawing!.settings).toMatchObject({ resolution: "8K", gemini: { thinkingLevel: "high", background } });
+    expect(raw).toEqual(original);
+    const oldV5 = document();
+    oldV5.compatibility!.modules.drawingSettings = { version: 5, minimumReaderVersion: 5, requiredCapabilities: [] };
+    await t.repository.restore(createRestorePlan(await readBackupDocument(oldV5), await t.repository.snapshot(), "replace"), await t.repository.snapshot(), t.files);
+    const replaced = await t.db.drawingDrafts.get("current");
+    expect(replaced?.resolution).toBe(importedSettings.resolution);
+    expect(replaced?.gemini).toBeUndefined();
+    await assertPrivateData(t);
+  });
+  it.each([1, 2, 3, 4, 5])("reads historical module v%s settings without writes and rejects smuggled 8K or background with zero writes", async version => {
+    const t = await setup();
+    const validOld = document();
+    validOld.compatibility!.modules.drawingSettings = { version, minimumReaderVersion: version, requiredCapabilities: [] };
+    const validBefore = structuredClone(validOld);
+    expect((await readBackupDocument(validOld)).drawing!.settings).toEqual(importedSettings);
+    expect(validOld).toEqual(validBefore);
+    expect(t.storage.setItem).not.toHaveBeenCalled();
+
+    for (const smuggled of [
+      { ...importedSettings, resolution: "8K" },
+      { ...importedSettings, gemini: { background: "transparent" as const } },
+      { ...importedSettings, gemini: { background: "opaque" as const } },
+    ]) {
+      const raw = document(5, { settings: smuggled, presets: [] });
+      raw.compatibility!.modules.drawingSettings = { version, minimumReaderVersion: version, requiredCapabilities: [] };
+      const before = structuredClone(raw);
+      await expect(apply(t, raw)).rejects.toThrow("模块版本不匹配");
+      expect(raw).toEqual(before);
+      expect(await t.repository.snapshot()).toEqual(t.before);
+      expect(t.files.write).not.toHaveBeenCalled();
+      expect(t.storage.setItem).not.toHaveBeenCalled();
+      expect(await t.db.backupJournal.count()).toBe(0);
+    }
+  });
   it.each(["preset", "futureParameter"])("rejects oversized drawing %s before filtering or durable effects", async category => {
     const t = await setup(), raw = document(), oversized = "x".repeat(8 * 1024 * 1024 + 1);
     if (category === "preset") raw.drawing!.presets![0].content = oversized;
     else {
-      raw.compatibility!.modules.drawingSettings = { version: 6, minimumReaderVersion: 5, requiredCapabilities: [] };
+      raw.compatibility!.modules.drawingSettings = { version: 7, minimumReaderVersion: 6, requiredCapabilities: [] };
       (raw.drawing!.settings as unknown as Record<string, unknown>).futureParameter = oversized;
     }
     const original = structuredClone(raw), filesBefore = [...t.saved], restore = vi.spyOn(t.repository, "restore");
@@ -434,7 +477,7 @@ describe("drawing backup validation and rollback", () => {
     "rejects %s before database, preference or file writes", async fault => {
       const t = await setup(), raw = document();
       const settings = raw.drawing!.settings as unknown as Record<string, unknown>;
-      if (fault === "futureRequired") raw.compatibility!.modules.drawingSettings = { version: 6, minimumReaderVersion: 6, requiredCapabilities: [] };
+      if (fault === "futureRequired") raw.compatibility!.modules.drawingSettings = { version: 7, minimumReaderVersion: 7, requiredCapabilities: [] };
       if (["prompt", "references", "apiKey"].includes(fault)) settings[fault] = "synthetic private value";
       if (fault === "nestedCredential") (settings.openai as Record<string, unknown>).token = "synthetic";
       if (fault === "unknownOuter") (raw.drawing as unknown as Record<string, unknown>).history = [];
@@ -452,16 +495,16 @@ describe("drawing backup validation and rollback", () => {
 
   it("filters forward optional drawing parameters into path-only reports and retains reexport warnings", async () => {
     const t = await setup(), raw = document();
-    raw.compatibility!.modules.drawingSettings.version = 6;
+    raw.compatibility!.modules.drawingSettings.version = 7;
     const settings = raw.drawing!.settings as unknown as Record<string, unknown>;
     settings.futureParameter = { text: "discarded value must stay private" };
     (settings.openai as Record<string, unknown>).futurePrecision = 4;
-    settings.gemini = { temperature: 0, outputMode: "image", futurePrecision: 2 };
+    settings.gemini = { temperature: 0, outputMode: "image", background: "transparent", futurePrecision: 2 };
     const source = structuredClone(raw), incoming = await readBackupDocument(raw);
     const paths = ["drawing.settings.futureParameter", "drawing.settings.openai.futurePrecision", "drawing.settings.gemini.futurePrecision"];
     expect(incoming.compatibility!.filteredParameters).toEqual(paths);
-    expect(incoming.compatibility!.modules.drawingSettings.version).toBe(5);
-    expect(incoming.drawing!.settings).toEqual({ ...importedSettings, gemini: { temperature: 0, outputMode: "image" } });
+    expect(incoming.compatibility!.modules.drawingSettings.version).toBe(6);
+    expect(incoming.drawing!.settings).toEqual({ ...importedSettings, gemini: { temperature: 0, outputMode: "image", background: "transparent" } });
     expect(raw).toEqual(source);
     const plan = createRestorePlan(incoming, t.before, "replace");
     expect(plan.warnings.join(" ")).toContain("再次保存或导出可能丢失");
@@ -477,7 +520,7 @@ describe("drawing backup validation and rollback", () => {
 
   it("rolls drawing rows, preferences and staged files back after preference failure", async () => {
     const t = await setup(), raw = document(); raw.preferences["ayase-studio.chat-layout.v1"] = "wide";
-    await t.db.drawingDrafts.put({ ...localDraft, gemini: { thinkingLevel: "high" } });
+    await t.db.drawingDrafts.put({ ...localDraft, resolution: "8K", gemini: { thinkingLevel: "high", background: "transparent" } });
     t.before = await t.repository.snapshot();
     const incoming = await readBackupDocument(raw), plan = createRestorePlan(incoming, t.before, "replace");
     const staged = `attachments/${crypto.randomUUID()}.txt`; plan.writes.push({ reference: staged, data: "synthetic new file" });

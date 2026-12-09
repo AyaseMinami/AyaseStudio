@@ -1,10 +1,15 @@
 import { describe, expect, it, vi } from "vitest";
-import { ImageGenerationError, normalizeImageResponseData } from "./imageResponse";
+import { ImageGenerationError, MAX_IMAGE_BYTES, MAX_IMAGE_RESPONSE_BODY_BYTES, MAX_TASK_IMAGE_BYTES, normalizeImageResponseData } from "./imageResponse";
 
-const maxBytes = 32 * 1024 * 1024;
+const maxBytes = MAX_IMAGE_BYTES;
 const maxEncoded = Math.ceil(maxBytes / 3) * 4;
 
 describe("bounded image response normalization", () => {
+  it("exports unified B-tier drawing size limits", () => {
+    expect(MAX_IMAGE_BYTES).toBe(96 * 1024 * 1024);
+    expect(MAX_TASK_IMAGE_BYTES).toBe(192 * 1024 * 1024);
+    expect(MAX_IMAGE_RESPONSE_BODY_BYTES).toBe(260 * 1024 * 1024);
+  });
   it.each(["image/png", "image/jpeg", "image/webp", "image/svg+xml", "image/gif"])("normalizes matching %s wrappers and CR/LF without decoding", mime => {
     expect(normalizeImageResponseData(`data:${mime};base64,\rAQ\nID\r\n`, mime)).toEqual({ data: "AQID", bytes: 3 });
     expect(normalizeImageResponseData("AQ\r\nI=", mime)).toEqual({ data: "AQI=", bytes: 2 });
@@ -27,10 +32,10 @@ describe("bounded image response normalization", () => {
     } finally { replace.mockRestore(); }
   });
   it("allows bounded CR/LF overhead but still enforces normalized encoded and decoded limits", () => {
-    const maximum = "A".repeat(maxEncoded - 1) + "=";
+    const maximum = "A".repeat(maxEncoded);
     expect(normalizeImageResponseData(`data:image/jpeg;base64,${maximum}\r\n`, "image/jpeg")).toEqual({ data: maximum, bytes: maxBytes });
     expect(normalizeImageResponseData("AQID" + "\n".repeat(maxEncoded), "image/png")).toEqual({ data: "AQID", bytes: 3 });
-    expect(() => normalizeImageResponseData("A".repeat(maxEncoded), "image/png")).toThrow(ImageGenerationError);
+    expect(() => normalizeImageResponseData("A".repeat(maxEncoded) + "AA==", "image/png")).toThrow(ImageGenerationError);
     expect(() => normalizeImageResponseData("A".repeat(maxEncoded + 4), "image/png")).toThrow(ImageGenerationError);
   });
 });

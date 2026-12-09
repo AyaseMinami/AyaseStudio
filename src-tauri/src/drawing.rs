@@ -20,9 +20,12 @@ use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_opener::OpenerExt;
 use uuid::{Uuid, Variant, Version};
 
-const IMAGE_LIMIT: usize = 32 * 1024 * 1024;
-const TOTAL_LIMIT: usize = 64 * 1024 * 1024;
-const PIXEL_LIMIT: u64 = 32_000_000;
+const IMAGE_LIMIT: usize = 96 * 1024 * 1024;
+const TOTAL_LIMIT: usize = 192 * 1024 * 1024;
+const RASTER_PIXEL_LIMIT: u64 = 70_000_000;
+const RASTER_DIMENSION_LIMIT: u32 = 32_768;
+const RASTER_MAX_ALLOC: u64 = 512 * 1024 * 1024;
+const VECTOR_ANIMATED_PIXEL_LIMIT: u64 = 32_000_000;
 const IMAGE_COUNT: usize = 8;
 const MANIFEST_LIMIT: usize = 16 * 1024;
 pub(crate) static DRAWING_FILES: Mutex<()> = Mutex::new(());
@@ -132,6 +135,8 @@ pub struct DrawingExportParameters {
     #[serde(skip_serializing_if = "Option::is_none")]
     thinking_level: Option<DrawingThinkingLevel>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    background: Option<DrawingBackground>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     response_modalities: Option<Vec<DrawingResponseModality>>,
 }
 
@@ -141,6 +146,13 @@ enum DrawingThinkingLevel {
     Minimal,
     Medium,
     High,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+enum DrawingBackground {
+    Transparent,
+    Opaque,
 }
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -221,6 +233,7 @@ impl DrawingExportParameters {
                     && self.temperature.is_none()
                     && self.safety_threshold.is_none()
                     && self.thinking_level.is_none()
+                    && self.background.is_none()
                     && self.response_modalities.is_none()
                     && self.model_version.is_none()
                     && self.output_format.as_deref().is_none_or(|format| matches!(format, "png" | "svg" | "gif"))
@@ -266,6 +279,7 @@ impl DrawingExportParameters {
                     && self.temperature.is_none()
                     && self.safety_threshold.is_none()
                     && self.thinking_level.is_none()
+                    && self.background.is_none()
                     && self.response_modalities.is_none() =>
             {
                 Ok(())
@@ -286,6 +300,7 @@ impl DrawingExportParameters {
                     && self.temperature.is_none()
                     && self.safety_threshold.is_none()
                     && self.thinking_level.is_none()
+                    && self.background.is_none()
                     && self.response_modalities.is_none() =>
             {
                 Ok(())
@@ -536,6 +551,17 @@ fn extension(mime: &str) -> Result<&'static str, Error> {
     if mime == "image/svg+xml" { Ok("svg") } else { kind(mime).map(|(_, ext)| ext) }
 }
 
+fn within_pixel_limits(mime: &str, width: u32, height: u32) -> bool {
+    let pixels = u64::from(width) * u64::from(height);
+    if matches!(mime, "image/svg+xml" | "image/gif") {
+        pixels <= VECTOR_ANIMATED_PIXEL_LIMIT
+    } else {
+        width <= RASTER_DIMENSION_LIMIT
+            && height <= RASTER_DIMENSION_LIMIT
+            && pixels <= RASTER_PIXEL_LIMIT
+    }
+}
+
 fn decode_image(bytes: &[u8], mime: &str) -> Result<DynamicImage, Error> {
     #[cfg(test)]
     probe::record_decode_image();
@@ -550,16 +576,18 @@ fn decode_image(bytes: &[u8], mime: &str) -> Result<DynamicImage, Error> {
     }
     let mut header = ImageReader::with_format(Cursor::new(bytes), format);
     let mut header_limits = Limits::default();
-    header_limits.max_alloc = Some(256 * 1024 * 1024);
+    header_limits.max_image_width = None;
+    header_limits.max_image_height = None;
+    header_limits.max_alloc = Some(RASTER_MAX_ALLOC);
     header.limits(header_limits);
     let (width, height) = header.into_dimensions().map_err(|_| Error::Corrupt)?;
-    if width == 0 || height == 0 || u64::from(width) * u64::from(height) > PIXEL_LIMIT {
+    if width == 0 || height == 0 || !within_pixel_limits(mime, width, height) {
         return Err(Error::TooLarge);
     }
     let mut limits = Limits::default();
     limits.max_image_width = Some(width);
     limits.max_image_height = Some(height);
-    limits.max_alloc = Some(256 * 1024 * 1024);
+    limits.max_alloc = Some(RASTER_MAX_ALLOC);
     let mut reader = ImageReader::with_format(Cursor::new(bytes), format);
     reader.limits(limits);
     reader.decode().map_err(|_| Error::Corrupt)
@@ -692,14 +720,14 @@ fn validate_descriptors<'a>(
             return Err(Error::Corrupt);
         }
         total = total.checked_add(item.size).ok_or(Error::TooLarge)?;
-        if item.size > IMAGE_LIMIT
-            || total > TOTAL_LIMIT
-            || u64::from(item.width) * u64::from(item.height) > PIXEL_LIMIT
-        {
-            return Err(Error::TooLarge);
-        }
         if item.size == 0 || item.width == 0 || item.height == 0 {
             return Err(Error::Corrupt);
+        }
+        if item.size > IMAGE_LIMIT
+            || total > TOTAL_LIMIT
+            || !within_pixel_limits(&item.mime, item.width, item.height)
+        {
+            return Err(Error::TooLarge);
         }
     }
     Ok(())
@@ -2799,16 +2827,25 @@ mod tests {
     #[test]
     fn rejects_total_bytes_and_dimensions_before_pixel_decode() {
         let mut oversized_dimensions = STANDARD.decode(input(20, ImageFormat::Png).data).unwrap();
-        oversized_dimensions[16..20].copy_from_slice(&8000u32.to_be_bytes());
-        oversized_dimensions[20..24].copy_from_slice(&4001u32.to_be_bytes());
+        oversized_dimensions[16..20].copy_from_slice(&8500u32.to_be_bytes());
+        oversized_dimensions[20..24].copy_from_slice(&8500u32.to_be_bytes());
         let checksum = crc32(&oversized_dimensions[12..29]);
         oversized_dimensions[29..33].copy_from_slice(&checksum.to_be_bytes());
         assert!(matches!(
             decode_image(&oversized_dimensions, "image/png"),
             Err(Error::TooLarge)
         ));
+        let mut oversized_edge = STANDARD.decode(input(20, ImageFormat::Png).data).unwrap();
+        oversized_edge[16..20].copy_from_slice(&32_769u32.to_be_bytes());
+        oversized_edge[20..24].copy_from_slice(&100u32.to_be_bytes());
+        let checksum = crc32(&oversized_edge[12..29]);
+        oversized_edge[29..33].copy_from_slice(&checksum.to_be_bytes());
+        assert!(matches!(
+            decode_image(&oversized_edge, "image/png"),
+            Err(Error::TooLarge)
+        ));
         let mut bytes = STANDARD.decode(input(20, ImageFormat::Png).data).unwrap();
-        bytes.resize(23 * 1024 * 1024, 0);
+        bytes.resize(65 * 1024 * 1024, 0);
         let images = (0..3)
             .map(|_| DrawingImageInput {
                 mime: "image/png".into(),
@@ -4221,5 +4258,240 @@ mod tests {
             read_scoped(root.path(), Some(&scope), &imported.file.reference).err(),
             Some(Error::Corrupt)
         );
+    }
+
+    #[test]
+    fn supports_8k_raster_lifecycle_and_keeps_svg_gif_at_32mp() {
+        fn fast_solid_rgba_png(width: u32, height: u32, pixel: [u8; 4]) -> Vec<u8> {
+            use image::codecs::png::{CompressionType, FilterType, PngEncoder};
+            use image::ImageEncoder;
+            let image = image::RgbaImage::from_pixel(width, height, image::Rgba(pixel));
+            let mut bytes = Vec::new();
+            PngEncoder::new_with_quality(&mut bytes, CompressionType::Default, FilterType::Sub)
+                .write_image(image.as_raw(), width, height, image::ExtendedColorType::Rgba8)
+                .unwrap();
+            bytes
+        }
+
+        // 8K square (8192x8192, 67.1 MP RGBA with alpha) and 1:8 aspect (2816x22528, 63.4 MP)
+        for (width, height, pixel) in [
+            (8192u32, 8192u32, [12, 34, 56, 128]),
+            (2816u32, 22528u32, [90, 120, 150, 200]),
+        ] {
+            let root = tempfile::tempdir().unwrap();
+            let output = tempfile::tempdir().unwrap();
+            let task = Uuid::new_v4().to_string();
+            let png = fast_solid_rgba_png(width, height, pixel);
+            let item = DrawingImageInput {
+                mime: "image/png".into(),
+                data: STANDARD.encode(&png),
+            };
+            let saved = save(root.path(), &task, std::slice::from_ref(&item)).unwrap();
+            assert_eq!((saved[0].width, saved[0].height), (width, height));
+            // Idempotent save & recovery
+            assert_eq!(save(root.path(), &task, &[item]).unwrap(), saved);
+            assert_eq!(recover(root.path(), &task).unwrap(), Some(saved.clone()));
+            // Readback & thumbnail preserve dimensions and alpha
+            let readback = read(root.path(), &saved[0].reference).unwrap();
+            assert_eq!(STANDARD.decode(readback.data).unwrap(), png);
+            let thumb = thumbnail(root.path(), &saved[0].reference).unwrap();
+            assert_eq!(thumb.mime, "image/png");
+            let thumb_img = decode_image(&STANDARD.decode(thumb.data).unwrap(), "image/png")
+                .unwrap()
+                .to_rgba8();
+            assert!(thumb_img.width() <= 256 && thumb_img.height() <= 256);
+            assert_eq!(thumb_img.get_pixel(0, 0).0[3], pixel[3]);
+            // Original export preserves exact bytes
+            let orig_dest = output.path().join("original.png");
+            export_original(root.path(), &saved[0].reference, &orig_dest).unwrap();
+            assert_eq!(std::fs::read(&orig_dest).unwrap(), png);
+            // 8K pending-receipt recovery (interrupted manifest publication)
+            let pending_root = tempfile::tempdir().unwrap();
+            let pending_task = Uuid::new_v4().to_string();
+            let pending_item = DrawingImageInput {
+                mime: "image/png".into(),
+                data: STANDARD.encode(&png),
+            };
+            assert_eq!(
+                save_with_manifest_publisher(
+                    pending_root.path(),
+                    &pending_task,
+                    &[pending_item],
+                    |_, _| Err(Error::Storage),
+                ),
+                Err(Error::Storage)
+            );
+            assert_eq!(read_manifest(pending_root.path(), &pending_task).unwrap(), None);
+            let recovered = recover(pending_root.path(), &pending_task).unwrap().unwrap();
+            assert_eq!((recovered[0].width, recovered[0].height), (width, height));
+            // 8K plain and parameter PNG exports preserve dimensions and alpha
+            if width == 8192 {
+                let plain_dest = output.path().join("plain-8k.png");
+                export_png(root.path(), &saved[0].reference, &plain_dest).unwrap();
+                let plain_bytes = std::fs::read(&plain_dest).unwrap();
+                assert_eq!(exported_parameters(&plain_bytes), None);
+                let plain_img = decode_image(&plain_bytes, "image/png").unwrap().to_rgba8();
+                assert_eq!((plain_img.width(), plain_img.height()), (8192, 8192));
+                assert_eq!(plain_img.get_pixel(0, 0).0, pixel);
+
+                let params: DrawingExportParameters = serde_json::from_value(serde_json::json!({
+                    "prompt": "8k alpha",
+                    "model": "gemini-nano-banana-3",
+                    "protocol": "gemini-image",
+                    "resolution": "8K",
+                    "background": "transparent"
+                }))
+                .unwrap();
+                let param_dest = output.path().join("params-8k.png");
+                export_png_with_parameters(root.path(), &saved[0].reference, &param_dest, Some(&params))
+                    .unwrap();
+                let param_bytes = std::fs::read(&param_dest).unwrap();
+                assert_eq!(
+                    exported_parameters(&param_bytes).unwrap()["background"],
+                    "transparent"
+                );
+                let param_img = decode_image(&param_bytes, "image/png").unwrap().to_rgba8();
+                assert_eq!((param_img.width(), param_img.height()), (8192, 8192));
+                assert_eq!(param_img.get_pixel(0, 0).0, pixel);
+            }
+        }
+
+        // Descriptor validation enforces 70 MP / 32768 edge for raster and 32 MP for SVG/GIF.
+        let task = Uuid::new_v4().to_string();
+        let make_file = |mime: &str, ext: &str, width: u32, height: u32| {
+            let id = Uuid::new_v4().to_string();
+            DrawingFile {
+                reference: format!("drawing/{task}/{id}.{ext}"),
+                id,
+                mime: mime.into(),
+                size: 1024,
+                width,
+                height,
+            }
+        };
+        assert!(validate_descriptors(&task, &[make_file("image/png", "png", 8192, 8192)]).is_ok());
+        assert!(validate_descriptors(&task, &[make_file("image/png", "png", 2816, 22528)]).is_ok());
+        assert_eq!(
+            validate_descriptors(&task, &[make_file("image/png", "png", 8500, 8500)]),
+            Err(Error::TooLarge)
+        );
+        assert_eq!(
+            validate_descriptors(&task, &[make_file("image/png", "png", 32_769, 100)]),
+            Err(Error::TooLarge)
+        );
+        assert_eq!(
+            validate_descriptors(&task, &[make_file("image/svg+xml", "svg", 6000, 6000)]),
+            Err(Error::TooLarge)
+        );
+        assert_eq!(
+            validate_descriptors(&task, &[make_file("image/gif", "gif", 6000, 6000)]),
+            Err(Error::TooLarge)
+        );
+        let oversized_svg = br#"<svg xmlns="http://www.w3.org/2000/svg" width="6000" height="6000"><rect width="10" height="10" fill="red"/></svg>"#;
+        assert_eq!(
+            decode_image(oversized_svg, "image/svg+xml").unwrap_err(),
+            Error::TooLarge
+        );
+        // Valid GIF with Logical Screen dimensions patched to 6000x6000 (36 MP > 32 MP) hits decode_gif's 32 MP guard.
+        let mut oversized_gif = Vec::new();
+        {
+            let mut encoder = image::codecs::gif::GifEncoder::new(&mut oversized_gif);
+            encoder
+                .encode_frame(image::Frame::new(image::RgbaImage::from_pixel(
+                    2,
+                    2,
+                    image::Rgba([255, 0, 0, 255]),
+                )))
+                .unwrap();
+        }
+        oversized_gif[6..8].copy_from_slice(&6000u16.to_le_bytes());
+        oversized_gif[8..10].copy_from_slice(&6000u16.to_le_bytes());
+        assert_eq!(
+            decode_image(&oversized_gif, "image/gif").unwrap_err(),
+            Error::TooLarge
+        );
+    }
+
+    #[test]
+    fn gemini_background_png_export_preserves_alpha_and_rejects_other_protocols() {
+        let root = tempfile::tempdir().unwrap();
+        let output = tempfile::tempdir().unwrap();
+        let mut rgba = image::RgbaImage::from_pixel(16, 16, image::Rgba([20, 40, 60, 100]));
+        rgba.put_pixel(0, 0, image::Rgba([255, 0, 128, 0]));
+        let mut original = Cursor::new(Vec::new());
+        DynamicImage::ImageRgba8(rgba.clone())
+            .write_to(&mut original, ImageFormat::Png)
+            .unwrap();
+        let original = original.into_inner();
+        let files = save(
+            root.path(),
+            &Uuid::new_v4().to_string(),
+            &[DrawingImageInput {
+                mime: "image/png".into(),
+                data: STANDARD.encode(&original),
+            }],
+        )
+        .unwrap();
+
+        // Plain PNG export has no metadata and preserves alpha
+        let plain = output.path().join("plain.png");
+        export_png(root.path(), &files[0].reference, &plain).unwrap();
+        let plain_bytes = std::fs::read(&plain).unwrap();
+        assert_eq!(exported_parameters(&plain_bytes), None);
+        assert_eq!(
+            decode_image(&plain_bytes, "image/png").unwrap().to_rgba8(),
+            rgba
+        );
+
+        // Explicit Gemini background values and omission
+        for bg in [None, Some("transparent"), Some("opaque")] {
+            let mut value = serde_json::json!({
+                "prompt": "test", "model": "gemini-nano-banana-3", "protocol": "gemini-image", "resolution": "8K"
+            });
+            if let Some(bg) = bg {
+                value["background"] = bg.into();
+            }
+            let parameters: DrawingExportParameters = serde_json::from_value(value.clone()).unwrap();
+            value["api_type"] = "gemini".into();
+            let destination = output.path().join("background.png");
+            export_png_with_parameters(
+                root.path(),
+                &files[0].reference,
+                &destination,
+                Some(&parameters),
+            )
+            .unwrap();
+            let bytes = std::fs::read(&destination).unwrap();
+            assert_eq!(exported_parameters(&bytes), Some(value));
+            assert_eq!(decode_image(&bytes, "image/png").unwrap().to_rgba8(), rgba);
+        }
+
+        // Invalid values rejected by serde
+        for invalid in ["auto", "TRANSPARENT", "OPAQUE", "none"] {
+            let value = serde_json::json!({
+                "prompt": "test", "model": "gemini-nano-banana-3", "protocol": "gemini-image", "background": invalid
+            });
+            assert!(serde_json::from_value::<DrawingExportParameters>(value).is_err());
+        }
+
+        // Non-Gemini protocols reject background with zero file writes
+        for non_gemini in [
+            serde_json::json!({"prompt": "test", "model": "gpt-image-1", "protocol": "openai-images", "background": "transparent"}),
+            serde_json::json!({"prompt": "test", "model": "grok", "protocol": "grok-images", "model_version": "2.0", "background": "transparent"}),
+            serde_json::json!({"prompt": "test", "model": "seedream", "protocol": "seedream-images", "model_version": "5.0-lite", "background": "opaque"}),
+        ] {
+            let parameters: DrawingExportParameters = serde_json::from_value(non_gemini).unwrap();
+            let destination = output.path().join("rejected.png");
+            assert_eq!(
+                export_png_with_parameters(
+                    root.path(),
+                    &files[0].reference,
+                    &destination,
+                    Some(&parameters),
+                ),
+                Err(Error::InvalidParameters)
+            );
+            assert!(!destination.exists());
+        }
     }
 }

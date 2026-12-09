@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { resolveOpenAIImagesEndpoint } from "../chat/urlResolution";
 import { createGeminiImageTransport, ImageGenerationError } from "./geminiImage";
+import { MAX_IMAGE_BYTES, MAX_IMAGE_RESPONSE_BODY_BYTES } from "./imageResponse";
 import { createOpenAIImagesTransport, parseOpenAIImages, validateOpenAIImagesParameters } from "./openaiImages";
 import type { DrawingParameters } from "./types";
 
@@ -237,9 +238,9 @@ describe("OpenAI Images protocol", () => {
 
   it("enforces image-count, individual-byte and aggregate-byte limits", () => {
     expect(() => parseOpenAIImages({ data: Array.from({ length: 9 }, () => ({ b64_json: "AQID" })) })).toThrow(ImageGenerationError);
-    const maximum = base64Bytes(32 * mib);
+    const maximum = base64Bytes(MAX_IMAGE_BYTES);
     expect(parseOpenAIImages({ data: [{ b64_json: maximum }, { b64_json: maximum }] })).toHaveLength(2);
-    expect(() => parseOpenAIImages({ data: [{ b64_json: base64Bytes(32 * mib + 1) }] })).toThrow(ImageGenerationError);
+    expect(() => parseOpenAIImages({ data: [{ b64_json: base64Bytes(MAX_IMAGE_BYTES + 1) }] })).toThrow(ImageGenerationError);
     expect(() => parseOpenAIImages({ data: [{ b64_json: maximum }, { b64_json: maximum }, { b64_json: "AA==" }] })).toThrow(ImageGenerationError);
   });
 
@@ -271,7 +272,7 @@ describe("OpenAI Images protocol", () => {
 
   it("rejects excessive Content-Length without reading or downloading any image", async () => {
     const cancel = vi.fn();
-    const fetcher = vi.fn().mockResolvedValue(new Response(new ReadableStream({ cancel }), { headers: { "content-length": String(90 * mib + 1) } }));
+    const fetcher = vi.fn().mockResolvedValue(new Response(new ReadableStream({ cancel }), { headers: { "content-length": String(MAX_IMAGE_RESPONSE_BODY_BYTES + 1) } }));
     await expectRedactedFailure(createOpenAIImagesTransport(fetcher).generate(parameters, "test", signal()));
     expect(cancel).toHaveBeenCalledOnce();
     expect(fetcher).toHaveBeenCalledOnce();
@@ -284,7 +285,7 @@ describe("OpenAI Images protocol", () => {
       pull(controller) { chunks += 1; controller.enqueue(chunk); }, cancel,
     }, { highWaterMark: 0 })));
     await expectRedactedFailure(createOpenAIImagesTransport(fetcher).generate(parameters, "test", signal()));
-    expect(chunks).toBe(91);
+    expect(chunks).toBe(261);
     expect(cancel).toHaveBeenCalledOnce();
     expect(fetcher).toHaveBeenCalledOnce();
   });
