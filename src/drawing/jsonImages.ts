@@ -1,5 +1,5 @@
 import type { FetchLike } from "../chat/types";
-import { ImageGenerationError, normalizeVerifiedImageResponseData, readBoundedImageResponse } from "./imageResponse";
+import { ImageGenerationError, MAX_TASK_IMAGE_BYTES, normalizeVerifiedImageResponseData, readBoundedImageResponse } from "./imageResponse";
 import type { DrawingImageInput } from "./types";
 
 export function imageRecord(value: unknown): value is Record<string, unknown> {
@@ -31,7 +31,7 @@ export function parseJSONImages(value: unknown): DrawingImageInput[] {
     if (topMime && itemMime && topMime !== itemMime) throw new ImageGenerationError("绘图服务返回了不匹配的图片格式。");
     const normalized = normalizeVerifiedImageResponseData(item.b64_json, itemMime ?? topMime);
     totalBytes += normalized.bytes;
-    if (totalBytes > 64 * 1024 * 1024) throw new ImageGenerationError("绘图结果超出本地保存限制。");
+    if (totalBytes > MAX_TASK_IMAGE_BYTES) throw new ImageGenerationError("绘图结果超出本地保存限制。");
     return { mime: normalized.mime, data: normalized.data };
   });
 }

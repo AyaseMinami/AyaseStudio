@@ -1347,3 +1347,33 @@ it("blocks unknown regeneration confirmation if its selected task changes or man
   await act(async () => button("确认新建任务").click());
   expect(options.onRegenerate).not.toHaveBeenCalled();
 });
+
+it("exposes 8K Nano Banana 3 label, Gemini background control, and frozen details in tasks and results", async () => {
+  const options = props();
+  await act(async () => root.render(<DrawingWorkspace {...options} />));
+  await choose("分辨率", "8K（仅 Nano Banana 3）");
+  expect(options.onDraftChange).toHaveBeenLastCalledWith({ ...initialDrawingDraft, resolution: "8K" });
+
+  await act(async () => button("Gemini 高级参数").click());
+  await choose("Gemini 背景", "透明（TRANSPARENT）");
+  expect(options.onDraftChange).toHaveBeenLastCalledWith({ ...initialDrawingDraft, gemini: { background: "transparent" } });
+  await act(async () => root.render(<DrawingWorkspace {...options} draft={{ ...initialDrawingDraft, resolution: "8K", gemini: { background: "transparent" } }} />));
+  await choose("Gemini 背景", "不透明（OPAQUE）");
+  expect(options.onDraftChange).toHaveBeenLastCalledWith({ ...initialDrawingDraft, resolution: "8K", gemini: { background: "opaque" } });
+  await choose("Gemini 背景", "模型默认");
+  expect(options.onDraftChange).toHaveBeenLastCalledWith({ ...initialDrawingDraft, resolution: "8K", gemini: {} });
+
+  const frozen: DrawingParameters = {
+    ...parameters, modelId: "gemini-nano-banana-3", modelName: "Nano Banana 3",
+    aspectRatio: "1:8", resolution: "8K", gemini: { thinkingLevel: "high", background: "transparent" },
+  };
+  await act(async () => root.render(<DrawingWorkspace {...options}
+    tasks={[{ ...task, parameters: frozen }]}
+    results={[{ ...result, parameters: frozen }]}
+    selectedResultId={result.id} previewUrl="blob:synthetic" />));
+  expect(host.querySelector(".drawing-result-details")?.textContent).toContain("分辨率：8K");
+  expect(host.querySelector(".drawing-result-details")?.textContent).toContain("背景：透明（TRANSPARENT）");
+  await act(async () => button("展开任务 task-one 详情").click());
+  expect(host.querySelector(".drawing-task-parameters")?.textContent).toContain("分辨率：8K");
+  expect(host.querySelector(".drawing-task-parameters")?.textContent).toContain("背景：透明（TRANSPARENT）");
+});

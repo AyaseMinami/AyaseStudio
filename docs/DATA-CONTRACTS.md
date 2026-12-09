@@ -1,5 +1,11 @@
 # 持久数据契约
 
+## Gemini Nano Banana 3 8K 与透明背景 #148（2026-12-09）
+
+`drawingResolutions` 新增 `"8K"`，`GeminiDrawingOptions` 新增可选 `background?: "transparent" | "opaque"`。缺失代表模型默认（省略 `imageConfig.background`），旧本机记录与旧备份纯读取不自动写回；`validGeminiDrawingOptions` 拒绝未知键、非法枚举与显式 `undefined` 自有属性。`dataPolicies.drawingGemini` 注册 `background: "backup"`，真实备份投影与 `readDrawingSettingsData` 共用策略。`src/drawing/controller.ts` 补齐启动 `validateOwnership` 与 `setDraft` 对 Gemini `aspectRatio` / `resolution` 枚举的纯校验；复用不含背景字段的旧 Gemini 历史时自动清除当前草稿的 `background` 覆盖。
+
+绘图设置模块 `drawingSettings` 升至 **v6／最低读者 6**（`requiredCapabilities: []`），排除于可移植备份的 `drawingHistory` 登记为 **v4**；Dexie schema v9、备份文档 v5／加密信封 v1 与原生 `manifest`／`pending` v1 均保持不变。旧 `drawingSettings` v1–v5 缺失新值继续无写回读取；原始声明低于 v6 却携带 `resolution: "8K"` 或 `gemini.background` 的备份在 `src/backup/compatibility.ts` 重标版本与任何耐久写入前零写入拒绝。未来可读模块的普通未知可选参数过滤、仅路径报告与再导出警告保持既有行为；替换旧设置清除 `background` 覆盖，私有日志失败回滚保留原 `8K` 与 `background`。不承诺旧客户端降级读取：旧客户端会拒绝含新字段的历史或设置，并因旧 32 MP 像素上限无法读取、恢复或导出 8K 成果原件。PNG 显式参数导出新增仅限 `gemini-image` 的可选 `background` 字段（默认省略，其余三协议拒绝），普通 PNG 仍无元数据并保留 alpha，原格式导出保持原始字节不变。
+
 ## `#106` 正式版 `0.1.0` 备份预算扩容与私有日志严格校验（2026-11-27）
 
 - **便携 `.ayase` 备份上限翻倍**：保持 `envelope v1` / `document v5`、所有模块版本、Dexie schema v9 及剩余预算（2,000 资源 / 100,000 消息 / 8 MiB 非资源字符串）不变；三道容量上限同步由 `48 / 80 / 128 MiB` 提升至 **原始资源 96 MiB / 文档载荷 160 MiB / 单备份文件 256 MiB**（同步于 `src/backup/snapshot.ts`、`src/backup/validation.ts`、`src/backup/codec.ts` 与 `src-tauri/src/ayase_backup.rs`）。旧版读者需同时满足旧三项容量上限（48 / 80 / 128 MiB）及兼容模块版本要求，超过任一旧上限的备份需 `0.1.0+` 读取。`BackupWorkspace` 在导出/恢复完成后仅保留轻量展示摘要，及时释放完整备份对象与 Base64 资产引用。
@@ -163,7 +169,7 @@ Dexie v8、workspace／avatars 模块 v1（最低读者 1）、备份文档 v5�
 | [`settingsData.ts`](../src/drawing/settingsData.ts) | 绘图本机草稿、可移植设置和显式预设的共享纯克隆读入口 |
 | [`check-data-contracts.mjs`](../scripts/check-data-contracts.mjs) | 不运行应用、不读用户数据的 TypeScript AST 覆盖检查 |
 
-应用版本、Dexie schema、模块数据版本、备份文档版本、加密信封版本各自独立。当前新导出是文档 v5／信封 v1；连接模块 v6（最低读者 6，本机记录仍 v3）、绘图设置模块 v5（最低读者 5）、搜索模块 v5（最低读者 5）、chat 模块 v4（最低读者 4）、外观模块 v5（最低读者 5），其余当前备份模块 v1；排除于可移植备份的模块为 `general` v2、`drawingHistory` v3、`recovery` v1。`minimumReaderVersion` 表示最低模块读者，`requiredCapabilities` 表示读者必须明确支持的能力。基础七模块为 `chat`、`session`、`workspace`、`avatars`、`appearance`、`connections`、`search`；`drawing.settings`／`drawing.presets` 分别存在时必须声明 `drawingSettings`／`drawingPresets`，不能以缺失代表空数据。新导出包含两类；旧 v4 固定原七模块，禁止绘图扩展。
+应用版本、Dexie schema、模块数据版本、备份文档版本、加密信封版本各自独立。当前新导出是文档 v5／信封 v1；连接模块 v6（最低读者 6，本机记录仍 v3）、绘图设置模块 v6（最低读者 6）、搜索模块 v5（最低读者 5）、chat 模块 v4（最低读者 4）、外观模块 v5（最低读者 5），其余当前备份模块 v1；排除于可移植备份的模块为 `general` v2、`drawingHistory` v4、`recovery` v1。`minimumReaderVersion` 表示最低模块读者，`requiredCapabilities` 表示读者必须明确支持的能力。基础七模块为 `chat`、`session`、`workspace`、`avatars`、`appearance`、`connections`、`search`；`drawing.settings`／`drawing.presets` 分别存在时必须声明 `drawingSettings`／`drawingPresets`，不能以缺失代表空数据。新导出包含两类；旧 v4 固定原七模块，禁止绘图扩展。
 
 ## 注册所有持久入口
 
@@ -185,7 +191,7 @@ Dexie v8、workspace／avatars 模块 v1（最低读者 1）、备份文档 v5�
 
 嵌套持久对象有自己的类型和策略；新增嵌套字段同步更新对应策略、投影和读取校验。凭据不得进入普通消息／偏好；资源字段仍必须经过受管路径、字节预算、MIME、摘要、所有权和引用重映射校验。协议映射、模型／助手／对话 ID、版本和能力是结构，不是可丢弃参数。动态 JSON、供应商回放和用户自定义参数仍遵循各自既有边界；类型策略不提供自动语义验证。
 
-绘图设置／预设使用 `projected` 策略，`src/backup/types.ts` 中 `projectedBackupTables` 是独立于原始可移植 `backupTables` 的静态清单；真实设置及嵌套 OpenAI 投影、预设读取均使用字段策略。设置仅包含比例、分辨率、模型 ID、OpenAI 尺寸／画质及可选输出格式 `outputFormat`／`svgModel`／`frameCount`／`frameDurationMs`、可选 Gemini temperature／safetyThreshold／outputMode／thinkingLevel、Grok／Seedream 明确版本参数组、数量、并发、提示音和可选复用协议；预设仅包含 id、name、content、createdAt、updatedAt。同名不同 ID 独立保存，正文空白不规范化。自动草稿提示词、参考图、任务／结果历史和图片排除；原始当前草稿／预设仅参与私有日志与回滚，不加入可移植 rows。#93 维护协调取代旧广泛绘图禁用规则，本地代码门禁、定向回归及独立 Sol/high 审查已完成；不得按旧 #83 整图库提案扩大实现。
+绘图设置／预设使用 `projected` 策略，`src/backup/types.ts` 中 `projectedBackupTables` 是独立于原始可移植 `backupTables` 的静态清单；真实设置及嵌套 OpenAI 投影、预设读取均使用字段策略。设置仅包含比例、分辨率、模型 ID、OpenAI 尺寸／画质及可选输出格式 `outputFormat`／`svgModel`／`frameCount`／`frameDurationMs`、可选 Gemini temperature／safetyThreshold／outputMode／thinkingLevel／background、Grok／Seedream 明确版本参数组、数量、并发、提示音和可选复用协议；预设仅包含 id、name、content、createdAt、updatedAt。同名不同 ID 独立保存，正文空白不规范化。自动草稿提示词、参考图、任务／结果历史和图片排除；原始当前草稿／预设仅参与私有日志与回滚，不加入可移植 rows。#93 维护协调取代旧广泛绘图禁用规则，本地代码门禁、定向回归及独立 Sol/high 审查已完成；不得按旧 #83 整图库提案扩大实现。
 
 ## 迁移、默认值与失败
 

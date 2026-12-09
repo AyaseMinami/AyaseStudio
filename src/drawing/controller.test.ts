@@ -517,4 +517,86 @@ describe("application drawing task controller", () => {
     f.controller.cancelClose(); f.controller.resume(); await f.controller.generate(settings);
     expect(f.transport.generate).toHaveBeenCalledOnce();
   });
+  it.each([
+    { aspectRatio: "5:7", resolution: "2K" },
+    { aspectRatio: "16:9", resolution: "16K" },
+  ])("rejects invalid historical Gemini %j on startup and in setDraft without writes", async invalid => {
+    const bad = fixture({
+      tasks: [{
+        id: "task-bad", createdAt: "2026-09-30T10:00:00.000Z", updatedAt: "2026-09-30T10:00:00.000Z", status: "completed",
+        parameters: { prompt: "p", providerId: "provider-1", connectionId: "connection-1", configuredModelId: "image-model",
+          modelId: "gemini-nano-banana-3", modelName: "Nano Banana 3", protocol: "gemini-image", baseUrl: "https://example.test", ...invalid },
+      }],
+      results: [],
+    });
+    await bad.controller.initialize();
+    expect(bad.controller.getSnapshot().ready).toBe(false);
+    expect(bad.repository.saveTask).not.toHaveBeenCalled();
+
+    const f = fixture(); await prepare(f); await f.controller.flush();
+    const before = f.controller.getSnapshot().draft;
+    f.controller.setDraft({ ...before, ...invalid });
+    await f.controller.flush();
+    expect(f.controller.getSnapshot().draft).toEqual(before);
+    expect(f.controller.getSnapshot().error).toContain("宽高比和分辨率");
+  });
+  it("clears Gemini background override when reusing historical tasks without background", async () => {
+    const oldTask: DrawingTask = {
+      id: "task-old", createdAt: "2026-09-30T10:00:00.000Z", updatedAt: "2026-09-30T10:00:00.000Z", status: "completed",
+      parameters: { prompt: "old prompt", providerId: "provider-1", connectionId: "connection-1", configuredModelId: "image-model",
+        modelId: "gemini-nano-banana-2.1", modelName: "Nano Banana 2.1", protocol: "gemini-image", baseUrl: "https://example.test",
+        aspectRatio: "16:9", resolution: "2K", gemini: { thinkingLevel: "medium" } },
+    };
+    const oldNoGemini: DrawingTask = {
+      ...oldTask, id: "task-legacy",
+      parameters: { prompt: "legacy prompt", providerId: "provider-1", connectionId: "connection-1", configuredModelId: "image-model",
+        modelId: "gemini-image-test", modelName: "Legacy", protocol: "gemini-image", baseUrl: "https://example.test",
+        aspectRatio: "1:1", resolution: "1K" },
+    };
+    const f = fixture({ tasks: [oldTask, oldNoGemini], results: [] }); await prepare(f);
+    f.controller.setDraft({ ...f.controller.getSnapshot().draft, resolution: "8K", gemini: { thinkingLevel: "high", background: "transparent" } });
+    await f.controller.reuseTask("task-old");
+    expect(f.controller.getSnapshot().draft).toMatchObject({ prompt: "old prompt", resolution: "2K", gemini: { thinkingLevel: "medium" } });
+    expect(f.controller.getSnapshot().draft.gemini).not.toHaveProperty("background");
+
+    f.controller.setDraft({ ...f.controller.getSnapshot().draft, resolution: "8K", gemini: { background: "opaque" } });
+    await f.controller.reuseTask("task-legacy");
+    expect(f.controller.getSnapshot().draft).toMatchObject({ prompt: "legacy prompt", resolution: "1K", gemini: {} });
+    expect(f.controller.getSnapshot().draft.gemini).not.toHaveProperty("background");
+  });
+  it.each(["drawing-too-large", "drawing-corrupt"] as const)("fails permanently and releases unsaved memory when native save rejects with %s", async code => {
+    const f = fixture(); await prepare(f);
+    vi.mocked(f.files.save).mockRejectedValueOnce(code);
+    await f.controller.generate(settings);
+    const task = f.saved().tasks[0];
+    expect(task.status).toBe("failed");
+    expect(task.recovery).toBeUndefined();
+    expect(task.diagnostic).toEqual({ category: "invalid-response" });
+    expect(task.error).toContain("不会自动重发");
+    expect(f.controller.hasUnsavedImages()).toBe(false);
+    expect(f.transport.generate).toHaveBeenCalledOnce();
+  });
+  it("preserves unsaved images as save-failed when local recover throws drawing-corrupt before save", async () => {
+    const f = fixture(); await prepare(f);
+    vi.mocked(f.files.recover).mockRejectedValueOnce("drawing-corrupt");
+    await f.controller.generate(settings);
+    expect(f.files.save).not.toHaveBeenCalled();
+    expect(f.saved().tasks[0]).toMatchObject({ status: "save-failed", diagnostic: { category: "local-file" } });
+    expect(f.controller.hasUnsavedImages()).toBe(true);
+  });
+  it.each(["drawing-too-large", "drawing-corrupt"] as const)("settles retrySave as permanent failed and releases unsaved memory on %s", async code => {
+    const f = fixture(); await prepare(f);
+    vi.mocked(f.files.save).mockRejectedValueOnce("drawing-output-unavailable").mockRejectedValueOnce(code);
+    await f.controller.generate(settings);
+    const id = f.saved().tasks[0].id;
+    expect(f.saved().tasks[0].status).toBe("save-failed");
+    expect(f.controller.hasUnsavedImages()).toBe(true);
+    await f.controller.retrySave(id);
+    const retried = f.saved().tasks[0];
+    expect(retried.status).toBe("failed");
+    expect(retried.recovery).toBeUndefined();
+    expect(retried.diagnostic).toEqual({ category: "invalid-response" });
+    expect(f.controller.hasUnsavedImages()).toBe(false);
+    expect(f.transport.generate).toHaveBeenCalledOnce();
+  });
 });

@@ -52,6 +52,7 @@ export interface GeminiDrawingOptions {
   temperature?: number;
   safetyThreshold?: GeminiSafetyThreshold;
   outputMode?: "text-image" | "image";
+  background?: "transparent" | "opaque";
 }
 export type DrawingParameters = DrawingParameterBase & (
   | { protocol: "gemini-image"; aspectRatio: string; resolution: string; gemini?: GeminiDrawingOptions }
@@ -125,6 +126,7 @@ export interface DrawingExportParameters {
   temperature?: number;
   safety_threshold?: GeminiSafetyThreshold;
   thinking_level?: GeminiDrawingOptions["thinkingLevel"];
+  background?: GeminiDrawingOptions["background"];
   response_modalities?: ("TEXT" | "IMAGE")[];
 }
 

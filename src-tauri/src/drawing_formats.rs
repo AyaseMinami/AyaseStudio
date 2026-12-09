@@ -10,7 +10,7 @@ use image::{AnimationDecoder, DynamicImage, ImageDecoder, Limits};
 use resvg::{tiny_skia, usvg};
 use roxmltree::{Document, Node};
 
-use super::{Error, PIXEL_LIMIT};
+use super::{Error, VECTOR_ANIMATED_PIXEL_LIMIT};
 
 const SVG_LIMIT: usize = 4 * 1024 * 1024;
 const SVG_NODES: usize = 20_000;
@@ -53,7 +53,7 @@ mod probe {
 fn dimensions(width: u32, height: u32) -> Result<(), Error> {
     #[cfg(test)]
     probe::record_dimensions();
-    if width == 0 || height == 0 || u64::from(width) * u64::from(height) > PIXEL_LIMIT {
+    if width == 0 || height == 0 || u64::from(width) * u64::from(height) > VECTOR_ANIMATED_PIXEL_LIMIT {
         return Err(Error::TooLarge);
     }
     Ok(())

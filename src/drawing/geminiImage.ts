@@ -2,12 +2,12 @@ import type { FetchLike } from "../chat/types";
 import { resolveImageGenerationEndpoint } from "../chat/urlResolution";
 import type { DrawingImageInput, DrawingParameters, ImageGenerationTransport } from "./types";
 
-import { ImageGenerationError, normalizeImageResponseData, readBoundedImageResponse } from "./imageResponse";
+import { ImageGenerationError, MAX_TASK_IMAGE_BYTES, normalizeImageResponseData, readBoundedImageResponse } from "./imageResponse";
 import { geminiSafetyCategories, validGeminiDrawingOptions } from "./geminiOptions";
 export { ImageGenerationError } from "./imageResponse";
 
 export const drawingAspectRatios = ["auto", "1:1", "1:4", "4:1", "1:8", "8:1", "2:3", "3:2", "3:4", "4:3", "4:5", "5:4", "9:16", "16:9", "21:9"] as const;
-export const drawingResolutions = ["auto", "512", "1K", "2K", "4K"] as const;
+export const drawingResolutions = ["auto", "512", "1K", "2K", "4K", "8K"] as const;
 function record(value: unknown): value is Record<string, unknown> { return typeof value === "object" && value !== null && !Array.isArray(value); }
 
 export function validateDrawingParameters(parameters: DrawingParameters): asserts parameters is Extract<DrawingParameters, { protocol: "gemini-image" }> {
@@ -45,7 +45,7 @@ export function parseGeminiImages(value: unknown): DrawingImageInput[] {
     if (typeof mime !== "string" || !["image/png", "image/jpeg", "image/webp"].includes(mime)) throw new ImageGenerationError("绘图服务返回了无效图片格式。");
     const { data, bytes } = normalizeImageResponseData(inline.data, mime);
     totalBytes += bytes;
-    if (totalBytes > 64 * 1024 * 1024 || images.length >= 8) throw new ImageGenerationError("绘图结果超出本地保存限制。");
+    if (totalBytes > MAX_TASK_IMAGE_BYTES || images.length >= 8) throw new ImageGenerationError("绘图结果超出本地保存限制。");
     images.push({ mime: mime as string, data });
   }
   if (!images.length) throw new ImageGenerationError("绘图服务未返回图片；可能只返回了文本或拒绝说明。");
@@ -61,6 +61,7 @@ export function createGeminiImageTransport(fetcher: FetchLike): ImageGenerationT
     const imageConfig = {
       ...(parameters.aspectRatio !== "auto" ? { aspectRatio: parameters.aspectRatio } : {}),
       ...(parameters.resolution !== "auto" ? { imageSize: parameters.resolution } : {}),
+      ...(parameters.gemini?.background !== undefined ? { background: parameters.gemini.background.toUpperCase() } : {}),
     };
     const controller = new AbortController();
     const abort = () => controller.abort();
