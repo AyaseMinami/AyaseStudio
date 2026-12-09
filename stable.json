@@ -1,11 +1,11 @@
 {
-  "version": "0.1.0",
-  "notes": "## Ayase Studio v0.1.0 正式版更新\n\n- **外观与阅读体验**：新增全局字体大小缩放与排版字号规范（#126）。\n- **安全与数据可靠性加固（#106）**：\n  - 强化备份恢复日志结构校验，异常恢复文件零写入拒绝并保护现有数据；\n  - 禁用跨站 3xx HTTP 重定向以防止 API 凭据泄露，收口多窗口与托盘命令权限；\n  - 修复联网搜索上下文跨连接回放隔离，完善原生重解析点校验（放行 OneDrive / Windows WOF 正常文件，拦截符号链接与目录联接点）。\n- **便携备份升级**：`.ayase` 便携备份限额翻倍至 96 MiB 原始资源 / 160 MiB 载荷 / 256 MiB 文件上限，并降低备份界面导出与恢复后的内存占用。\n- **稳定性修复**：修复流式 SSE 解析、会话删除、消息编辑回滚、更新安装互斥、Cherry 导入软删除过滤及后台/绘图/备份并发竞争等问题。\n- **开源许可与文档**：随安装包提供完整第三方开源许可声明 `THIRD-PARTY-NOTICES.txt`。\n\n本版面向 Windows x64。安装包带有 Tauri 应用内更新签名，尚未提供 Windows Authenticode 签名。",
-  "pub_date": "2026-11-27T04:44:45.961Z",
+  "version": "0.1.1",
+  "notes": "## Ayase Studio v0.1.1 更新\n\n- **Gemini Nano Banana 3 绘图兼容（#148）**：\n  - 沿用现有 `gemini-image` 协议新增 `8K（仅 Nano Banana 3）` 分辨率选项；\n  - 在「Gemini 高级参数」新增可选「背景」控制（`模型默认` / `透明（TRANSPARENT）` / `不透明（OPAQUE）`），默认不发送字段以保持对 Nano Banana 2 系列的向后兼容；\n  - PNG 显式参数导出支持 Gemini 专属 `background` 字段，普通 PNG 导出保持无元数据并保留透明通道，原格式导出保留原始字节。\n- **8K 大图全链路支持与失败保护**：\n  - 四种绘图协议统一放宽至单图 96 MiB / 单任务总计 192 MiB / HTTP JSON 响应体 260 MiB，静态栅格（PNG/JPEG/WebP）原生支持至 70 MP 与单边 32,768 像素（SVG/GIF 维持 32 MP 隔离）；\n  - 区分永久校验拒收（超限／损坏图片）与可恢复本地保存故障，永久拒收时直接标记失败并释放内存缓冲，不误入「重试本地保存」。\n- **备份与数据契约升级**：绘图设置模块升至 v6（最低读者 6），旧版 v1–v5 备份继续无缝读取；新版导出的 v6 备份与 8K 原件不支持降级回旧版客户端。\n\n本版面向 Windows x64。安装包带有 Tauri 应用内更新签名，尚未提供 Windows Authenticode 签名。",
+  "pub_date": "2026-12-09T05:31:17.632Z",
   "platforms": {
     "windows-x86_64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTa1ZHejVMeWJPUUs3UzlxakhReFE5M0grNlpkbW9PSWM1Q1RHZHlwYys1UHZ3K2JIME5mS0Jsczc1QW9TT1ZEWXJNYWs0Z2I2aFNqRmcrM09xVXU0dFpGMEQzdTQwV3c0PQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk1NzU0NjgyCWZpbGU6QXlhc2UgU3R1ZGlvXzAuMS4wX3g2NC1zZXR1cC5leGUKMzhLOTRkeXVLU0h5QWJBbXBtNDhNVmo5UXVEU2h5Q0I2YysvSEFhZ1FIOTlPRDBpWmhrVWE2czdKamZWQVFjTGQvL2ZoUlVVVHNnekl6QWwyZUxkQkE9PQo=",
-      "url": "https://github.com/AyaseMinami/AyaseStudio/releases/download/v0.1.0/Ayase.Studio_0.1.0_x64-setup.exe"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTa1ZHejVMeWJPUUJmVGRLWTRTMnh3UGNOb2N1TDBqa1dGeHFrOThSK1dxRXEyQzA5ODlDL2dwbFRteUlPbGRwSFlKcFBZbVZpSG13T0FBbFpzRnFzb3pkSEl6VDNwVWdBPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2Nzk0MjczCWZpbGU6QXlhc2UgU3R1ZGlvXzAuMS4xX3g2NC1zZXR1cC5leGUKaXF0L3pqa3pOTHFJSndVOTNwMHUzciswUWx3Skk5THdyakdHZlJkTEgydmpZTkYwUGk0SE9BWER4a3k5THFHb1ZvWDd2U2s0TlZlYytZMUxCNTBZQVE9PQo=",
+      "url": "https://github.com/AyaseMinami/AyaseStudio/releases/download/v0.1.1/Ayase.Studio_0.1.1_x64-setup.exe"
     }
   }
 }
