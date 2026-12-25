@@ -14,7 +14,7 @@ import type { AvatarLibraryEntry } from "../avatar/library";
 import type { ProviderAvatarEntry } from "../avatar/providerAvatars";
 import type { ProviderAvatarSelection } from "../avatar/brandIds";
 import type { AppearancePreferences, BackgroundLibraryEntry } from "../appearance/appearance";
-import type { DrawingDraft, DrawingTask, DrawingResult, DrawingParameters, DrawingReference, GeminiDrawingOptions } from "../drawing/types";
+import type { DrawingDiagnostic, DrawingDraft, DrawingTask, DrawingResult, DrawingParameters, DrawingReference, GeminiDrawingOptions } from "../drawing/types";
 import type { DrawingPromptPreset } from "../drawing/presets";
 import type { AyaseDatabase, CherryImportRecord } from "./database";
 import type { FieldPolicy } from "./dataContract";
@@ -96,8 +96,9 @@ export const dataPolicies = {
   drawingOpenai: { size: "backup", quality: "backup", outputFormat: "backup", svgModel: "backup", frameCount: "backup", frameDurationMs: "backup" } satisfies FieldPolicy<NonNullable<DrawingDraft["openai"]>>,
   drawingGemini: { temperature: "backup", safetyThreshold: "backup", outputMode: "backup", thinkingLevel: "backup", background: "backup" } satisfies FieldPolicy<GeminiDrawingOptions>,
   drawingPresets: { id: "backup", name: "backup", content: "backup", createdAt: "backup", updatedAt: "backup" } satisfies FieldPolicy<DrawingPromptPreset>,
-  drawingTasks: { id: "exclude", createdAt: "exclude", updatedAt: "exclude", status: "exclude", parameters: "exclude", error: "exclude", batchId: "exclude", queueOrder: "exclude", startedAt: "exclude", finishedAt: "exclude", sourceTaskId: "exclude", diagnostic: "exclude", recovery: "exclude" } satisfies FieldPolicy<DrawingTask>,
-  drawingResults: { id: "exclude", taskId: "exclude", createdAt: "exclude", parameters: "exclude", reference: "exclude", mime: "exclude", size: "exclude", width: "exclude", height: "exclude" } satisfies FieldPolicy<DrawingResult>,
+  drawingTasks: { id: "exclude", createdAt: "exclude", updatedAt: "exclude", status: "exclude", parameters: "exclude", responseText: "exclude", error: "exclude", batchId: "exclude", queueOrder: "exclude", startedAt: "exclude", finishedAt: "exclude", sourceTaskId: "exclude", diagnostic: "exclude", recovery: "exclude" } satisfies FieldPolicy<DrawingTask>,
+  drawingDiagnostic: { category: "exclude", httpStatus: "exclude", reasonCode: "exclude" } satisfies FieldPolicy<DrawingDiagnostic>,
+  drawingResults: { id: "exclude", taskId: "exclude", createdAt: "exclude", parameters: "exclude", responseText: "exclude", reference: "exclude", mime: "exclude", size: "exclude", width: "exclude", height: "exclude" } satisfies FieldPolicy<DrawingResult>,
   drawingParameters: { prompt: "exclude", providerId: "exclude", connectionId: "exclude", configuredModelId: "exclude", modelId: "exclude", modelName: "exclude", baseUrl: "exclude", references: "exclude", protocol: "exclude", aspectRatio: "exclude", resolution: "exclude", gemini: "exclude", size: "exclude", quality: "exclude", modelVersion: "exclude", outputFormat: "exclude", svgModel: "exclude", frameCount: "exclude", frameDurationMs: "exclude", watermark: "exclude" } satisfies FieldPolicy<DrawingParameters>,
   drawingReference: { id: "exclude", reference: "exclude", mime: "exclude", size: "exclude", width: "exclude", height: "exclude", name: "exclude", digest: "exclude" } satisfies FieldPolicy<DrawingReference>,
 } as const;

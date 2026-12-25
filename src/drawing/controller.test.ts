@@ -599,4 +599,122 @@ describe("application drawing task controller", () => {
     expect(f.controller.hasUnsavedImages()).toBe(false);
     expect(f.transport.generate).toHaveBeenCalledOnce();
   });
+  it.each([
+    [new ImageGenerationError("被图像安全规则拦截", "failed", "safety-blocked", undefined, "IMAGE_SAFETY"),
+      { category: "safety-blocked", reasonCode: "IMAGE_SAFETY" }],
+    [new ImageGenerationError("生图异常中断", "failed", "generation-interrupted", undefined, "IMAGE_OTHER"),
+      { category: "generation-interrupted", reasonCode: "IMAGE_OTHER" }],
+    [new ImageGenerationError("模型未产出图片", "failed", "no-image", undefined, "NO_IMAGE"),
+      { category: "no-image", reasonCode: "NO_IMAGE" }],
+  ] as const)("persists allowlisted Gemini diagnostic category and reasonCode without retries", async (failure, expected) => {
+    const f = fixture(); await prepare(f);
+    vi.mocked(f.transport.generate).mockRejectedValueOnce(failure);
+    await f.controller.generate(settings);
+    const task = f.saved().tasks[0];
+    expect(task.status).toBe("failed");
+    expect(task.diagnostic).toEqual(expected);
+    expect(f.transport.generate).toHaveBeenCalledOnce();
+  });
+  it("reads legacy diagnostic records without reasonCode and rejects invalid categories or unallowlisted reasonCodes with zero writes", async () => {
+    const baseTask: DrawingTask = {
+      id: "task-legacy-diag", status: "failed", createdAt: "2026-10-01T00:00:00.000Z", updatedAt: "2026-10-01T00:00:01.000Z",
+      finishedAt: "2026-10-01T00:00:01.000Z", error: "绘图结果未完整生成或被服务拦截。",
+      diagnostic: { category: "invalid-response" },
+      parameters: { prompt: "legacy", providerId: "provider-1", connectionId: "connection-1", configuredModelId: "image-model",
+        modelId: "gemini-image-test", modelName: "Legacy", protocol: "gemini-image", baseUrl: "https://example.test",
+        aspectRatio: "4:3", resolution: "2K" },
+    };
+    const readable = fixture({ tasks: [baseTask], results: [] });
+    await readable.controller.initialize();
+    expect(readable.controller.getSnapshot().ready).toBe(true);
+    expect(readable.controller.getSnapshot().tasks[0].diagnostic).toEqual({ category: "invalid-response" });
+    expect(readable.repository.saveTask).not.toHaveBeenCalled();
+
+    for (const invalidDiagnostic of [
+      { category: "unknown-category" },
+      { category: "safety-blocked", reasonCode: "sk-private-echo" },
+      { category: "safety-blocked", reasonCode: undefined },
+      { category: "safety-blocked", extra: "bad" },
+    ]) {
+      const raw = { ...baseTask, diagnostic: invalidDiagnostic as unknown as DrawingTask["diagnostic"] };
+      const rejected = fixture({ tasks: [raw], results: [] });
+      await rejected.controller.initialize();
+      expect(rejected.controller.getSnapshot().ready).toBe(false);
+      expect(rejected.repository.saveTask).not.toHaveBeenCalled();
+      expect(rejected.saved().tasks).toEqual([raw]);
+    }
+  });
+  it("persists Gemini responseText across success, save-failed retry, restart recovery, and TEXT_ONLY_RESPONSE, excluding exports and regeneration", async () => {
+    const writeText = vi.fn(async () => undefined);
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+
+    const f = fixture(); await prepare(f);
+    vi.mocked(f.transport.generate).mockResolvedValueOnce({
+      images: [{ mime: "image/png", data: "AQID" }],
+      responseText: "**角色配色**\n- 主色：深藏青",
+    });
+    vi.mocked(f.files.save).mockRejectedValueOnce("drawing-output-unavailable");
+    await f.controller.generate(settings);
+    expect(f.saved().tasks[0]).toMatchObject({ status: "save-failed", responseText: "**角色配色**\n- 主色：深藏青" });
+
+    await f.controller.retrySave(f.saved().tasks[0].id);
+    const completedTask = f.saved().tasks[0];
+    const savedResult = f.saved().results[0];
+    expect(completedTask).toMatchObject({ status: "completed", responseText: "**角色配色**\n- 主色：深藏青" });
+    expect(savedResult).toMatchObject({ taskId: completedTask.id, responseText: "**角色配色**\n- 主色：深藏青" });
+
+    await f.controller.exportResults([savedResult.id], true);
+    const exportedParams = vi.mocked(f.files.export).mock.calls[0][1]!;
+    expect(JSON.stringify(exportedParams)).not.toContain("角色配色");
+
+    await f.controller.copyResultText(savedResult.id);
+    expect(writeText).toHaveBeenLastCalledWith("**角色配色**\n- 主色：深藏青");
+    expect(f.controller.getSnapshot().notice).toBe("模型返回文字已复制。");
+
+    vi.mocked(f.transport.generate).mockRejectedValueOnce(new ImageGenerationError(
+      "绘图服务未返回图片；可能只返回了文本或拒绝说明。", "failed", "no-image", undefined, "TEXT_ONLY_RESPONSE", "模型说明：请明确三视图视角。",
+    ));
+    await f.controller.generate(settings);
+    const textOnlyTask = f.saved().tasks[0];
+    expect(textOnlyTask).toMatchObject({
+      status: "failed",
+      diagnostic: { category: "no-image", reasonCode: "TEXT_ONLY_RESPONSE" },
+      responseText: "模型说明：请明确三视图视角。",
+    });
+    await f.controller.copyTaskText(textOnlyTask.id);
+    expect(writeText).toHaveBeenLastCalledWith("模型说明：请明确三视图视角。");
+
+    vi.mocked(f.transport.generate).mockResolvedValueOnce([{ mime: "image/png", data: "AQID" }]);
+    const regeneratedId = await f.controller.regenerate(textOnlyTask.id);
+    expect(f.saved().tasks.find(item => item.id === regeneratedId)).not.toHaveProperty("responseText");
+
+    vi.mocked(f.transport.generate).mockResolvedValueOnce({ images: [{ mime: "image/png", data: "AQID" }], responseText: "should discard" });
+    vi.mocked(f.files.save).mockRejectedValueOnce("drawing-corrupt");
+    await f.controller.generate(settings);
+    expect(f.saved().tasks[0].status).toBe("failed");
+    expect(f.saved().tasks[0]).not.toHaveProperty("responseText");
+
+    // Crash recovery during saving propagates task.responseText to recovered results.
+    const crashTask: DrawingTask = { ...completedTask, id: "task-crash-recover", status: "saving", error: undefined, diagnostic: undefined };
+    const recovering = fixture({ tasks: [crashTask], results: [] });
+    vi.mocked(recovering.files.recover).mockResolvedValueOnce([{
+      id: "res-recovered", reference: "drawing/task-crash-recover/res-recovered.png", mime: "image/png", size: 3, width: 1, height: 1,
+    }]);
+    await recovering.controller.initialize();
+    expect(recovering.saved().results[0]).toMatchObject({ id: "res-recovered", responseText: "**角色配色**\n- 主色：深藏青" });
+
+    // Invalid responseText on task or result refuses initialization with zero writes.
+    for (const badText of ["", "   ", "bad\u0000text", "x".repeat(32_001), undefined]) {
+      const badTask = { ...completedTask, responseText: badText as unknown as string };
+      const checkTask = fixture({ tasks: [badTask], results: [] });
+      await checkTask.controller.initialize();
+      expect(checkTask.controller.getSnapshot().ready).toBe(false);
+      expect(checkTask.repository.saveTask).not.toHaveBeenCalled();
+
+      const badResult = { ...savedResult, responseText: badText as unknown as string };
+      const checkResult = fixture({ tasks: [completedTask], results: [badResult] });
+      await checkResult.controller.initialize();
+      expect(checkResult.controller.getSnapshot().ready).toBe(false);
+    }
+  });
 });

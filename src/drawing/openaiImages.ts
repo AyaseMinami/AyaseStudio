@@ -70,7 +70,7 @@ export function parseOpenAIImages(value: unknown, fallbackFormat: "png" | "svg" 
   });
 }
 
-export function createOpenAIImagesTransport(fetcher: FetchLike): ImageGenerationTransport {
+export function createOpenAIImagesTransport(fetcher: FetchLike): ImageGenerationTransport<DrawingImageInput[]> {
   return { async generate(parameters, apiKey, signal, references = []) {
     validateOpenAIImagesParameters(parameters);
     if ((parameters.outputFormat ?? "png") !== "png" && references.length) throw new ImageGenerationError("SVG／GIF 仅支持文生图，请先移除参考图。");

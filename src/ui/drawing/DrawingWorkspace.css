@@ -586,6 +586,17 @@ details[open] > summary > .drawing-disclosure-icon { transform: rotate(90deg); }
 .drawing-task-failure > .drawing-task-diagnosis { margin-top: 0; min-width: 0; font-size: var(--font-caption); }
 .drawing-task-diagnosis summary { display: inline-flex; align-items: center; gap: 0.2rem; list-style: none; white-space: nowrap; cursor: pointer; }
 .drawing-task-diagnosis summary::-webkit-details-marker { display: none; }
+.drawing-task-diagnosis p { margin: 0.2rem 0 0; overflow-wrap: anywhere; }
+.drawing-task-failure > .drawing-task-response { margin-top: 0; min-width: 0; font-size: var(--font-caption); }
+.drawing-task-failure > .drawing-task-response[open] { flex: 1 0 100%; min-width: 0; }
+.drawing-task-response summary { display: inline-flex; align-items: center; gap: 0.2rem; list-style: none; white-space: nowrap; cursor: pointer; color: rgb(var(--color-accent-text)); font-size: var(--font-caption); }
+.drawing-task-response summary::-webkit-details-marker { display: none; }
+.drawing-response-panel { display: flex; min-width: 0; flex-direction: column; gap: 0.35rem; margin-top: 0.4rem; padding: 0.5rem 0.65rem; border: 1px solid rgb(var(--color-border) / 0.65); border-radius: 8px; background: rgb(var(--color-canvas) / 0.65); }
+.drawing-response-toolbar { display: flex; justify-content: flex-end; }
+.drawing-workspace .drawing-response-copy { min-height: 1.6rem; padding: 0.1rem 0.5rem; border-radius: 6px; font-size: var(--font-caption); }
+.drawing-response-markdown { max-height: 11rem; overflow-y: auto; font-size: var(--font-small); line-height: 1.6; color: rgb(var(--color-text)); overflow-wrap: anywhere; }
+.drawing-response-markdown > :first-child { margin-top: 0; }
+.drawing-response-markdown > :last-child { margin-bottom: 0; }
 .drawing-log-note { padding: 0.45rem 0.75rem; font-size: var(--font-caption); }
 .drawing-task-parameters { display: flex; flex-direction: column; gap: 0.25rem; }
 .drawing-task-prompt { max-height: 5rem; overflow-y: auto; white-space: pre-wrap; }

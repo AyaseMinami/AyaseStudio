@@ -73,14 +73,18 @@ test("new actual persisted row and nested fields require an explicit FieldPolicy
   assert.deepEqual([...rowTypes.keys()].sort(), ["legacyConversationConfigs", "userAvatar"]);
   overrides.set(database.fileName, insertOptionalFields(database, [...rowTypes.values()]));
 
-  for (const [relative, name] of [
-    ["src/chat/sessionConfig.ts", "SessionConfig"],
-    ["src/chat/conversationConfig.ts", "ConversationConfig"],
+  for (const [relative, names] of [
+    ["src/chat/sessionConfig.ts", ["SessionConfig"]],
+    ["src/chat/conversationConfig.ts", ["ConversationConfig"]],
+    ["src/drawing/types.ts", ["DrawingDiagnostic", "DrawingTask", "DrawingResult"]],
   ]) {
     const file = source(baseline, relative);
-    const declaration = file.statements.find(node => ts.isInterfaceDeclaration(node) && node.name.text === name);
-    assert.ok(declaration, `Mutation must use the actual ${name} declaration.`);
-    overrides.set(file.fileName, insertOptionalFields(file, [declaration]));
+    const declarations = names.map(name => {
+      const declaration = file.statements.find(node => ts.isInterfaceDeclaration(node) && node.name.text === name);
+      assert.ok(declaration, `Mutation must use the actual ${name} declaration.`);
+      return declaration;
+    });
+    overrides.set(file.fileName, insertOptionalFields(file, declarations));
   }
 
   const avatar = source(baseline, "src/avatar/repository.ts");
@@ -117,8 +121,8 @@ test("new actual persisted row and nested fields require an explicit FieldPolicy
   walk(policyFile, node => {
     if (ts.isPropertyAssignment(node) && ts.isIdentifier(node.name)) policies.set(node.name.text, node);
   });
-  assert.ok(matchingErrors.length >= 5, `Expected at least five exhaustive policy failures; got ${matchingErrors.length}.\n${diagnosticLocations(mutationErrors)}`);
-  for (const name of ["userAvatar", "legacyConversationConfigs", "session", "conversationConfig", "avatarSource"]) {
+  assert.ok(matchingErrors.length >= 8, `Expected at least eight exhaustive policy failures; got ${matchingErrors.length}.\n${diagnosticLocations(mutationErrors)}`);
+  for (const name of ["userAvatar", "legacyConversationConfigs", "session", "conversationConfig", "avatarSource", "drawingDiagnostic", "drawingTasks", "drawingResults"]) {
     const policy = policies.get(name);
     assert.ok(policy, `Explicit policy must exist: ${name}`);
     assert.ok(matchingErrors.some(diagnostic => diagnostic.start >= policy.getStart(policyFile)

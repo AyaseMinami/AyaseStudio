@@ -69,9 +69,24 @@ export interface DrawingRecovery {
   lost: number[];
   unverified?: boolean;
 }
+export const drawingDiagnosticCategories = [
+  "rejected", "rate-limited", "safety-blocked", "generation-interrupted", "no-image",
+  "network-unknown", "invalid-response", "local-file", "local-state", "configuration", "cancelled",
+] as const;
+export type DrawingDiagnosticCategory = (typeof drawingDiagnosticCategories)[number];
+export const drawingDiagnosticReasonCodes = [
+  "PROMPT_BLOCKED_SAFETY", "PROMPT_BLOCKED_PROHIBITED_CONTENT", "PROMPT_BLOCKED_BLOCKLIST",
+  "PROMPT_BLOCKED_IMAGE_SAFETY", "PROMPT_BLOCKED_MODEL_ARMOR", "PROMPT_BLOCKED_JAILBREAK", "PROMPT_BLOCKED_OTHER",
+  "SAFETY", "IMAGE_SAFETY", "PROHIBITED_CONTENT", "IMAGE_PROHIBITED_CONTENT",
+  "BLOCKLIST", "SPII", "RECITATION", "IMAGE_RECITATION", "LANGUAGE",
+  "IMAGE_OTHER", "NO_IMAGE", "MAX_TOKENS", "OTHER", "FINISH_REASON_UNSPECIFIED",
+  "TEXT_ONLY_RESPONSE", "EMPTY_CANDIDATES", "EMPTY_CONTENT",
+] as const;
+export type DrawingDiagnosticReasonCode = (typeof drawingDiagnosticReasonCodes)[number];
 export interface DrawingDiagnostic {
-  category: "rejected" | "rate-limited" | "network-unknown" | "invalid-response" | "local-file" | "local-state" | "configuration" | "cancelled";
+  category: DrawingDiagnosticCategory;
   httpStatus?: number;
+  reasonCode?: DrawingDiagnosticReasonCode;
 }
 export interface DrawingTask {
   id: string;
@@ -79,6 +94,7 @@ export interface DrawingTask {
   updatedAt: string;
   status: DrawingTaskStatus;
   parameters: DrawingParameters;
+  responseText?: string;
   error?: string;
   batchId?: string;
   queueOrder?: number;
@@ -105,6 +121,7 @@ export interface DrawingResult extends DrawingFile {
   taskId: string;
   createdAt: string;
   parameters: DrawingParameters;
+  responseText?: string;
 }
 
 /** Export-only allowlist. Never spread stored provider configuration here. */
@@ -147,8 +164,13 @@ export interface DrawingFiles {
   export(reference: string, parameters?: DrawingExportParameters, original?: boolean): Promise<boolean>;
 }
 
-export interface ImageGenerationTransport {
-  generate(parameters: DrawingParameters, apiKey: string, signal: AbortSignal, references?: DrawingImageInput[]): Promise<DrawingImageInput[]>;
+export interface DrawingGenerationOutput {
+  images: DrawingImageInput[];
+  responseText?: string;
+}
+
+export interface ImageGenerationTransport<Output extends DrawingImageInput[] | DrawingGenerationOutput = DrawingImageInput[] | DrawingGenerationOutput> {
+  generate(parameters: DrawingParameters, apiKey: string, signal: AbortSignal, references?: DrawingImageInput[]): Promise<Output>;
 }
 
 export interface DrawingModelOption { id: string; label: string; protocol: DrawingProtocol }
