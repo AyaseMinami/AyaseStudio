@@ -6,8 +6,8 @@
 npm 包括开发、可选及跨平台锁定项；Rust 包括 metadata 返回的全部目标/构建/开发依赖，均是保守清单，不是 Windows EXE 的实际链接清单。
 缺少本机许可文件与嵌套依赖需按 [许可说明](THIRD-PARTY-LICENSES.md) 继续核实；源码下载位置不等于品牌素材授权。
 
-- package-lock.json SHA-256: `7c66de09d8a1c29df67ba689b51770375724c004e685c9d5a71662d761fdce45`
-- src-tauri/Cargo.lock SHA-256: `e3c0b2a98136b2668c0d7e60b61930abdc42cf92961d06c21469c609dd75c833`
+- package-lock.json SHA-256: `8b48f1e01b4c52d37baec01036274f2eb89701a015f7811102eb51151ac10443`
+- src-tauri/Cargo.lock SHA-256: `464d37b652f4a8170697b28c18c907b360a02a7a9045ff73fdc6839f7dec12c6`
 - npm: 272 个锁定位置；其中 151 个非 dev 项。
 - Rust: 608 个外部包。
 
