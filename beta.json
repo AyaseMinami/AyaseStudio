@@ -1,11 +1,11 @@
 {
-  "version": "0.1.1",
-  "notes": "## Ayase Studio v0.1.1 更新\n\n- **Gemini Nano Banana 3 绘图兼容（#148）**：\n  - 沿用现有 `gemini-image` 协议新增 `8K（仅 Nano Banana 3）` 分辨率选项；\n  - 在「Gemini 高级参数」新增可选「背景」控制（`模型默认` / `透明（TRANSPARENT）` / `不透明（OPAQUE）`），默认不发送字段以保持对 Nano Banana 2 系列的向后兼容；\n  - PNG 显式参数导出支持 Gemini 专属 `background` 字段，普通 PNG 导出保持无元数据并保留透明通道，原格式导出保留原始字节。\n- **8K 大图全链路支持与失败保护**：\n  - 四种绘图协议统一放宽至单图 96 MiB / 单任务总计 192 MiB / HTTP JSON 响应体 260 MiB，静态栅格（PNG/JPEG/WebP）原生支持至 70 MP 与单边 32,768 像素（SVG/GIF 维持 32 MP 隔离）；\n  - 区分永久校验拒收（超限／损坏图片）与可恢复本地保存故障，永久拒收时直接标记失败并释放内存缓冲，不误入「重试本地保存」。\n- **备份与数据契约升级**：绘图设置模块升至 v6（最低读者 6），旧版 v1–v5 备份继续无缝读取；新版导出的 v6 备份与 8K 原件不支持降级回旧版客户端。\n\n本版面向 Windows x64。安装包带有 Tauri 应用内更新签名，尚未提供 Windows Authenticode 签名。",
-  "pub_date": "2026-12-09T05:31:17.632Z",
+  "version": "0.1.2",
+  "notes": "## Ayase Studio v0.1.2 更新\n\n- **Gemini 绘图失败诊断细分（#150）**：\n  - 将 HTTP 200 无图结果从原先统一的「服务返回的图片结果无效」细分为 **生成被服务安全或合规规则拦截**、**服务端生图异常中断** 与 **服务未返回图片**，仅在格式或图片数据损坏／超限时显示「服务返回的图片结果无效」；\n  - 展开「诊断详情」可查看白名单内的具体结束或拦截原因（如 `IMAGE_OTHER` 服务端生图管线中断、`IMAGE_SAFETY` / `IMAGE_PROHIBITED_CONTENT` 安全合规过滤、`NO_IMAGE` 模型未产出图片块等），未知服务端原文继续严格脱敏不回显。\n- **Gemini 绘图返回文字保存与展示（#150）**：\n  - 在 `文字＋图片` 模式或正常结束仅返回文字说明（`TEXT_ONLY_RESPONSE`）时，自动接收并保存 Gemini 返回的非思考文字（上限 32,000 字符）；\n  - 在右侧成果预览「详细信息」下方与左侧任务列表提供折叠的「模型返回文字」面板，使用 `SafeMarkdown` 渲染排版并支持一键复制；不混入带参数 PNG 元数据导出与可移植备份。\n- **数据兼容**：本地绘图历史模块（`drawingHistory`）升至 v5，旧版已有绘图历史与成果继续无缝读取；包含新诊断分类或返回文字的新历史记录不支持降级回旧版客户端。\n\n本版面向 Windows x64。安装包带有 Tauri 应用内更新签名，尚未提供 Windows Authenticode 签名。",
+  "pub_date": "2026-12-25T14:57:46.631Z",
   "platforms": {
     "windows-x86_64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTa1ZHejVMeWJPUUJmVGRLWTRTMnh3UGNOb2N1TDBqa1dGeHFrOThSK1dxRXEyQzA5ODlDL2dwbFRteUlPbGRwSFlKcFBZbVZpSG13T0FBbFpzRnFzb3pkSEl6VDNwVWdBPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2Nzk0MjczCWZpbGU6QXlhc2UgU3R1ZGlvXzAuMS4xX3g2NC1zZXR1cC5leGUKaXF0L3pqa3pOTHFJSndVOTNwMHUzciswUWx3Skk5THdyakdHZlJkTEgydmpZTkYwUGk0SE9BWER4a3k5THFHb1ZvWDd2U2s0TlZlYytZMUxCNTBZQVE9PQo=",
-      "url": "https://github.com/AyaseMinami/AyaseStudio/releases/download/v0.1.1/Ayase.Studio_0.1.1_x64-setup.exe"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTa1ZHejVMeWJPUUpvTkxpZWVWbHpaSnRYVEh4OW9nQjhWTjhuOWdJVWRGcG45ZDlweHYzNmVwNGp1Q0dtNHQrUXI0T0x4L0hMaGJXSzJ0a0FFRjVBdU1JcXFyaE90bVFjPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4MjEwNjYzCWZpbGU6QXlhc2UgU3R1ZGlvXzAuMS4yX3g2NC1zZXR1cC5leGUKTGlxVGE1TlZjS2F1a3BCemNLaDlFTVc5SzdsZGRsVU4xV2FtVmc0bXIvMDR2RnQ4VmhBa3ZSbFhrTHhsL3JKdlhzTXQ0L01Kd2VnMk1kNFh1TFp5QUE9PQo=",
+      "url": "https://github.com/AyaseMinami/AyaseStudio/releases/download/v0.1.2/Ayase.Studio_0.1.2_x64-setup.exe"
     }
   }
 }
