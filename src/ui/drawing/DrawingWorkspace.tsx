@@ -16,6 +16,7 @@ import { openAIImageQualities, openAIImageSizes } from "../../drawing/openaiImag
 import { geminiDrawingBackgrounds, geminiDrawingThinkingLevels, geminiSafetyThresholds } from "../../drawing/geminiOptions";
 import { grokAspectRatios, grokResolutions, grokQualities, initialGrokDrawingOptions } from "../../drawing/grokImages";
 import { initialSeedreamDrawingOptions, seedreamModelVersions, seedreamSizesByVersion } from "../../drawing/seedreamImages";
+import { SafeMarkdown } from "../../chat/SafeMarkdown";
 import type { GeminiDrawingOptions } from "../../drawing/types";
 import "./DrawingWorkspace.css";
 
@@ -121,10 +122,38 @@ function terminal(task: DrawingTask) {
   return ["completed", "failed", "cancelled", "unknown", "save-failed"].includes(task.status);
 }
 
-const diagnosisLabels: Record<string, string> = {
-  rejected: "服务拒绝请求", "rate-limited": "请求过于频繁", "network-unknown": "网络中断，结果无法确认",
+const diagnosisLabels: Record<NonNullable<DrawingTask["diagnostic"]>["category"], string> = {
+  rejected: "服务拒绝请求", "rate-limited": "请求过于频繁", "safety-blocked": "生成被服务安全或合规规则拦截",
+  "generation-interrupted": "服务端生图异常中断", "no-image": "服务未返回图片", "network-unknown": "网络中断，结果无法确认",
   "invalid-response": "服务返回的图片结果无效", "local-file": "本地图片保存或读取失败",
   "local-state": "本地任务记录保存失败", configuration: "模型或连接配置不可用", cancelled: "任务已取消",
+};
+
+const diagnosisReasonLabels: Record<NonNullable<NonNullable<DrawingTask["diagnostic"]>["reasonCode"]>, string> = {
+  PROMPT_BLOCKED_SAFETY: "输入拦截 SAFETY（提示词或参考图触发安全过滤）",
+  PROMPT_BLOCKED_PROHIBITED_CONTENT: "输入拦截 PROHIBITED_CONTENT（提示词或参考图触发合规限制）",
+  PROMPT_BLOCKED_BLOCKLIST: "输入拦截 BLOCKLIST（命中服务端禁用词规则）",
+  PROMPT_BLOCKED_IMAGE_SAFETY: "输入拦截 IMAGE_SAFETY（参考图触发图像安全过滤）",
+  PROMPT_BLOCKED_MODEL_ARMOR: "输入拦截 MODEL_ARMOR（触发服务端防护规则）",
+  PROMPT_BLOCKED_JAILBREAK: "输入拦截 JAILBREAK（触发服务端越狱防护规则）",
+  PROMPT_BLOCKED_OTHER: "输入拦截 OTHER（服务端其他输入限制）",
+  SAFETY: "结束原因 SAFETY（触发安全过滤）",
+  IMAGE_SAFETY: "结束原因 IMAGE_SAFETY（生成图像触发安全过滤）",
+  PROHIBITED_CONTENT: "结束原因 PROHIBITED_CONTENT（触发合规限制）",
+  IMAGE_PROHIBITED_CONTENT: "结束原因 IMAGE_PROHIBITED_CONTENT（生成图像触发合规限制）",
+  BLOCKLIST: "结束原因 BLOCKLIST（命中服务端禁用词规则）",
+  SPII: "结束原因 SPII（触发敏感个人信息限制）",
+  RECITATION: "结束原因 RECITATION（触发版权或复诵限制）",
+  IMAGE_RECITATION: "结束原因 IMAGE_RECITATION（生成图像触发版权或复诵限制）",
+  LANGUAGE: "结束原因 LANGUAGE（触发语言策略限制）",
+  IMAGE_OTHER: "结束原因 IMAGE_OTHER（服务端生图管线中断，非安全拦截）",
+  NO_IMAGE: "结束原因 NO_IMAGE（模型未产出图片块）",
+  MAX_TOKENS: "结束原因 MAX_TOKENS（达到服务端输出长度上限）",
+  OTHER: "结束原因 OTHER（服务端其他异常终止）",
+  FINISH_REASON_UNSPECIFIED: "结束原因 FINISH_REASON_UNSPECIFIED（服务端未指明结束原因）",
+  TEXT_ONLY_RESPONSE: "仅返回文本，未包含图片数据",
+  EMPTY_CANDIDATES: "未返回候选结果",
+  EMPTY_CONTENT: "响应未包含图片数据",
 };
 
 function ResultDetails({ result }: { result: DrawingResult }) {
@@ -150,13 +179,33 @@ function TaskParameters({ task }: { task: DrawingTask }) {
   </div>;
 }
 
+function responseSummary(text: string): string {
+  return text.split("\n").find(line => line.trim().length > 0)?.trim() ?? "";
+}
+
+function ResponseTextPanel({ text, copyLabel, disabled, onCopy }: {
+  text: string; copyLabel: string; disabled: boolean; onCopy?(): void;
+}) {
+  return <div className="drawing-response-panel">
+    {onCopy && <div className="drawing-response-toolbar">
+      <button type="button" className="drawing-button drawing-response-copy" disabled={disabled}
+        aria-label={copyLabel} onClick={onCopy}>复制文字</button>
+    </div>}
+    <div className="drawing-response-markdown markdown"><SafeMarkdown>{text}</SafeMarkdown></div>
+  </div>;
+}
+
 function TaskDiagnostic({ task }: { task: DrawingTask }) {
   if (!task.diagnostic) return null;
+  const label = Object.prototype.hasOwnProperty.call(diagnosisLabels, task.diagnostic.category)
+    ? diagnosisLabels[task.diagnostic.category] : "其他错误";
+  const status = Number.isInteger(task.diagnostic.httpStatus) && task.diagnostic.httpStatus! >= 100 && task.diagnostic.httpStatus! <= 599
+    ? `HTTP 状态 ${task.diagnostic.httpStatus}` : "";
+  const reason = task.diagnostic.reasonCode && Object.prototype.hasOwnProperty.call(diagnosisReasonLabels, task.diagnostic.reasonCode)
+    ? diagnosisReasonLabels[task.diagnostic.reasonCode] : "";
   return <details className="drawing-task-diagnosis drawing-muted">
     <summary><ChevronRight size={13} className="drawing-disclosure-icon" aria-hidden="true" />诊断详情</summary>
-    <p>{diagnosisLabels[task.diagnostic.category] ?? "其他错误"}
-      {Number.isInteger(task.diagnostic.httpStatus) && task.diagnostic.httpStatus! >= 100 && task.diagnostic.httpStatus! <= 599
-        ? ` · HTTP 状态 ${task.diagnostic.httpStatus}` : ""}</p>
+    <p>{[label, status, reason].filter(Boolean).join(" · ")}</p>
   </details>;
 }
 
@@ -186,9 +235,9 @@ export function DrawingWorkspace({ draft, references = draft.references ?? [], p
   onGenerate, onCancel, onCancelPreparation, onCancelBatch, onRegenerate, onDeleteTasks, managementBusy = false,
   onPause, onResume, onSelectResult, onExport, onRetrySave, onReuse,
   onAddReferences, onRemoveReference, onMoveReference, onUseAsReference, readReference, referencesBusy,
-  onClearReferences, readThumbnail, onDeleteResults, onExportResults, onCopyPrompt, onPreviewActive,
+  onClearReferences, readThumbnail, onDeleteResults, onExportResults, onCopyPrompt, onCopyResultText, onPreviewActive,
   presets = [], presetsBusy = false, onApplyPreset, onCreatePreset, onUpdatePreset, onDeletePreset,
-  onReuseTask, onCopyTaskPrompt, onOpenOutputDirectory, onOutputSettings,
+  onReuseTask, onCopyTaskPrompt, onCopyTaskText, onOpenOutputDirectory, onOutputSettings,
   closing = false, notice }: {
   draft: DrawingDraft;
   references?: DrawingReferenceSelection[];
@@ -230,6 +279,7 @@ export function DrawingWorkspace({ draft, references = draft.references ?? [], p
   onDeleteResults?(ids: string[]): void;
   onExportResults?(ids: string[], withParameters: boolean, original?: boolean): void;
   onCopyPrompt?(id: string): void;
+  onCopyResultText?(id: string): void;
   onPreviewActive?(active: boolean): void;
   presets?: DrawingPromptPreset[];
   presetsBusy?: boolean;
@@ -239,6 +289,7 @@ export function DrawingWorkspace({ draft, references = draft.references ?? [], p
   onDeletePreset?(id: string): Promise<boolean>;
   onReuseTask?(id: string): void;
   onCopyTaskPrompt?(id: string): void;
+  onCopyTaskText?(id: string): void;
   onOpenOutputDirectory?(): Promise<void>;
   onOutputSettings?(): void;
   closing?: boolean;
@@ -742,6 +793,13 @@ export function DrawingWorkspace({ draft, references = draft.references ?? [], p
                   <span className="drawing-muted">详细信息</span></summary>
                 <ResultDetails result={selectedResult} />
               </details>}
+              {selectedResult?.responseText && <details key={`${selectedResult.id}-response`} className="drawing-result-disclosure drawing-response-disclosure">
+                <summary><ChevronRight size={14} className="drawing-disclosure-icon" aria-hidden="true" />
+                  <span className="drawing-result-summary" title={responseSummary(selectedResult.responseText)}>{responseSummary(selectedResult.responseText)}</span>
+                  <span className="drawing-muted">模型返回文字</span></summary>
+                <ResponseTextPanel text={selectedResult.responseText} copyLabel={`复制成果 ${resultNumber(selectedResult.id)} 返回文字`}
+                  disabled={!canManage} onCopy={onCopyResultText ? () => onCopyResultText(selectedResult.id) : undefined} />
+              </details>}
               <div className="drawing-section-heading drawing-history-heading">
                 <div className="drawing-history-title-group">
                   <h2>生成历史</h2>
@@ -882,6 +940,11 @@ export function DrawingWorkspace({ draft, references = draft.references ?? [], p
                         hidden={!expanded && !task.error && !task.diagnostic && task.status !== "unknown" && task.status !== "save-failed"}>
                         <td colSpan={6}>
                           {expanded && <><p className="drawing-muted">任务 ID：{task.id}</p><TaskParameters task={task} />
+                {task.responseText && !(task.error || task.diagnostic) && <details className="drawing-task-response" open>
+                  <summary><ChevronRight size={13} className="drawing-disclosure-icon" aria-hidden="true" />模型返回文字</summary>
+                  <ResponseTextPanel text={task.responseText} copyLabel={`复制任务 ${taskLabel(task.id)} 返回文字`}
+                    disabled={!canManage} onCopy={onCopyTaskText ? () => onCopyTaskText(task.id) : undefined} />
+                </details>}
                 {task.sourceTaskId && <p className="drawing-muted">{tasks.some(source => source.id === task.sourceTaskId)
                   ? `重新生成自任务 ${taskLabel(task.sourceTaskId)}` : "重新生成的任务（来源历史已删除）"}</p>}
                 {<p className="drawing-muted">入队时间：<time dateTime={task.createdAt}>{task.createdAt}</time>
@@ -890,8 +953,14 @@ export function DrawingWorkspace({ draft, references = draft.references ?? [], p
 
                           </>}
                 {(task.error || task.diagnostic) && <div className="drawing-task-failure">
-                  {task.error && <p className="drawing-error" role="alert">{task.diagnostic ? diagnosisLabels[task.diagnostic.category] ?? "任务处理失败，请查看状态并重试适用操作。" : "任务处理失败，请查看状态并重试适用操作。"}</p>}
+                  {task.error && <p className="drawing-error" role="alert">{task.diagnostic && Object.prototype.hasOwnProperty.call(diagnosisLabels, task.diagnostic.category)
+                    ? diagnosisLabels[task.diagnostic.category] : "任务处理失败，请查看状态并重试适用操作。"}</p>}
                   <TaskDiagnostic task={task} />
+                  {task.responseText && <details className="drawing-task-response">
+                    <summary><ChevronRight size={13} className="drawing-disclosure-icon" aria-hidden="true" />模型返回文字</summary>
+                    <ResponseTextPanel text={task.responseText} copyLabel={`复制任务 ${taskLabel(task.id)} 返回文字`}
+                      disabled={!canManage} onCopy={onCopyTaskText ? () => onCopyTaskText(task.id) : undefined} />
+                  </details>}
                 </div>}
                 {task.status === "unknown" && <p className="drawing-muted">请求可能已经发出，不会自动重发。</p>}
                 {task.status === "save-failed" && <p className="drawing-muted drawing-task-recovery">{recoveryText(task)}</p>}

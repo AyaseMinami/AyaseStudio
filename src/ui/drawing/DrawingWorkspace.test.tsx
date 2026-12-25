@@ -1261,27 +1261,90 @@ it("shows safe human diagnostic details and recovery options without exposing ra
   const options = props();
   const tasks: DrawingTask[] = [
     { ...task, status: "failed", error: "https://private.example/sk-private", diagnostic: { category: "rate-limited", httpStatus: 429 } },
-    { ...task, id: "configuration", status: "failed", diagnostic: { category: "configuration", httpStatus: 999 } },
+    { ...task, id: "safety", status: "failed", error: "private safety echo", diagnostic: { category: "safety-blocked", reasonCode: "IMAGE_SAFETY" } },
+    { ...task, id: "interrupted", status: "failed", error: "private other echo", diagnostic: { category: "generation-interrupted", reasonCode: "IMAGE_OTHER" } },
+    { ...task, id: "no-image", status: "failed", error: "private text echo", diagnostic: { category: "no-image", reasonCode: "NO_IMAGE" } },
+    { ...task, id: "tampered", status: "failed", error: "private tampered echo",
+      diagnostic: { category: "configuration", httpStatus: 999, reasonCode: "https://evil.example/sk-leak" as NonNullable<DrawingTask["diagnostic"]>["reasonCode"] } },
     { ...task, id: "save", status: "save-failed", recovery: { total: 3, durable: [0], memory: [1], lost: [2] } },
     { ...task, id: "unknown", status: "unknown" },
   ];
   await act(async () => root.render(<DrawingWorkspace {...options} tasks={tasks} />));
   await act(async () => button("任务列表").click());
-  expect(host.querySelectorAll(".drawing-task-diagnosis summary")).toHaveLength(2);
+  expect(host.querySelectorAll(".drawing-task-diagnosis summary")).toHaveLength(5);
   expect([...host.querySelectorAll<HTMLTableRowElement>(".drawing-task-detail-row")].every(row => !row.hidden)).toBe(true);
   expect(host.querySelectorAll(".drawing-task-parameters")).toHaveLength(0);
   expect([...host.querySelectorAll('[aria-expanded]')].filter(item => item.getAttribute("aria-expanded") === "true")).toHaveLength(0);
-  expect(host.querySelector(".drawing-task-detail-row [role=alert]")?.textContent).toBe("请求过于频繁");
+  expect([...host.querySelectorAll(".drawing-task-detail-row [role=alert]")].map(item => item.textContent)).toEqual([
+    "请求过于频繁", "生成被服务安全或合规规则拦截", "服务端生图异常中断", "服务未返回图片", "模型或连接配置不可用",
+  ]);
   const failure = host.querySelector(".drawing-task-failure")!;
   expect(failure.querySelector("[role=alert]")?.textContent).toBe("请求过于频繁");
   expect(failure.querySelector("summary")?.textContent).toBe("诊断详情");
   expect(host.textContent).toContain("请求可能已经发出，不会自动重发。");
-  for (const text of ["请求过于频繁", "HTTP 状态 429", "模型或连接配置不可用", "可重试本地保存", "退出或删除任务后丢失", "无法恢复"])
-    expect(host.textContent).toContain(text);
+  for (const text of [
+    "请求过于频繁", "HTTP 状态 429",
+    "生成被服务安全或合规规则拦截 · 结束原因 IMAGE_SAFETY（生成图像触发安全过滤）",
+    "服务端生图异常中断 · 结束原因 IMAGE_OTHER（服务端生图管线中断，非安全拦截）",
+    "服务未返回图片 · 结束原因 NO_IMAGE（模型未产出图片块）",
+    "模型或连接配置不可用", "可重试本地保存", "退出或删除任务后丢失", "无法恢复",
+  ]) expect(host.textContent).toContain(text);
   expect(host.textContent).not.toContain(parameters.baseUrl);
-  expect(host.textContent).not.toContain("rate-limited");
-  expect(host.textContent).not.toContain("HTTP 状态 999");
-  expect(host.textContent).not.toContain(tasks[0].error!);
+  for (const forbidden of ["rate-limited", "safety-blocked", "generation-interrupted", "HTTP 状态 999", "evil.example", "sk-leak",
+    tasks[0].error!, tasks[1].error!, tasks[2].error!, tasks[3].error!, tasks[4].error!]) {
+    expect(host.textContent).not.toContain(forbidden);
+  }
+});
+
+it("renders Gemini responseText safely via SafeMarkdown with copy actions on results, text-only failures, and completed task details", async () => {
+  const onCopyResultText = vi.fn(), onCopyTaskText = vi.fn();
+  const options = { ...props(), onCopyResultText, onCopyTaskText };
+  const resultWithText: DrawingResult = {
+    ...result,
+    responseText: "**设定说明**\n- 主色：深蓝\n\n<script>window.__xss = true</script>",
+  };
+  const completedWithText: DrawingTask = {
+    ...task,
+    id: "completed-text-task",
+    status: "completed",
+    finishedAt: "2026-09-30T00:01:00Z",
+    responseText: "完成附带说明：**三视图比例 1:1**",
+  };
+  const textOnlyFailed: DrawingTask = {
+    ...task,
+    id: "textonly-task",
+    status: "failed",
+    error: "绘图服务未返回图片；可能只返回了文本或拒绝说明。",
+    diagnostic: { category: "no-image", reasonCode: "TEXT_ONLY_RESPONSE" },
+    responseText: "未出图原因：请确认角色服饰风格。",
+  };
+  const saveFailedWithText: DrawingTask = {
+    ...task,
+    id: "savefail-task",
+    status: "save-failed",
+    error: "本地保存未完成",
+    diagnostic: { category: "local-file" },
+    recovery: { total: 1, durable: [0], memory: [], lost: [] },
+    responseText: "待保存图片附带说明",
+  };
+  await act(async () => root.render(
+    <DrawingWorkspace {...options} results={[resultWithText]} selectedResultId={resultWithText.id}
+      tasks={[textOnlyFailed, completedWithText, saveFailedWithText]} />,
+  ));
+  expect(host.querySelector(".drawing-response-disclosure strong")?.textContent).toBe("设定说明");
+  expect(host.querySelector(".drawing-response-disclosure script")).toBeNull();
+  await act(async () => button("复制成果 1 返回文字").click());
+  expect(onCopyResultText).toHaveBeenCalledExactlyOnceWith(resultWithText.id);
+
+  expect(host.textContent).toContain("未出图原因：请确认角色服饰风格。");
+  await act(async () => button("复制任务 textonly 返回文字").click());
+  expect(onCopyTaskText).toHaveBeenCalledExactlyOnceWith(textOnlyFailed.id);
+
+  // Expanding completed task details reveals its responseText; expanding save-failed does not duplicate its inline disclosure.
+  await act(async () => button("展开任务 complete 详情").click());
+  await act(async () => button("展开任务 savefail 详情").click());
+  expect(host.textContent).toContain("三视图比例 1:1");
+  expect(host.querySelectorAll(".drawing-task-response")).toHaveLength(3);
 });
 
 it("contains keyboard focus in the confirmation and restores its opener after Escape", async () => {

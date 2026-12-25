@@ -1,5 +1,11 @@
 # 持久数据契约
 
+## Gemini 绘图诊断细分、结束原因白名单与返回文字保存 #150（2026-12-25）
+
+`DrawingDiagnostic`（`src/drawing/types.ts`）扩展允许的 `category` 枚举（新增 `"safety-blocked"`、`"generation-interrupted"`、`"no-image"`，保留既有 8 类）及可选白名单字段 `reasonCode?: DrawingDiagnosticReasonCode`（覆盖 Gemini `promptFeedback.blockReason` 输入拦截枚举、`candidates[0].finishReason` 安全／异常中断／`NO_IMAGE` 枚举，以及 `TEXT_ONLY_RESPONSE`、`EMPTY_CANDIDATES`、`EMPTY_CONTENT`）。同时 `DrawingTask` 与 `DrawingResult` 新增可选非思考模型返回文字 `responseText?: string`（仅采集 HTTP 200 且 `finishReason` 为 `"STOP"` 或省略时的非空文本块，过滤 NUL、统一 LF 换行并按 `32,000` Unicode 码点封顶；空文本省略属性，不写入 PNG 参数导出，重新生成不复制旧返回文字，保存阶段遇到 `drawing-too-large`／`drawing-corrupt` 永久校验拒绝或启动恢复判定为 `unknown` 时清除，可恢复的 `save-failed` 重试保存与 `saving` 崩溃恢复自动继承到 `DrawingResult`）。缺失 `reasonCode` 或 `responseText` 的旧本机任务与成果继续纯读取兼容、零写回；`dataPolicies.drawingDiagnostic`、`dataPolicies.drawingTasks` 与 `dataPolicies.drawingResults` 注册穷尽字段策略（全部为 `"exclude"`，继续排除于可移植 `.ayase` 备份），三者均纳入 `scripts/check-data-policy-types.test.mjs` 编译期突变门禁。
+
+排除于可移植备份的 `drawingHistory` 模块升至 **v5**；`drawingSettings` v6、`drawingPresets` v1、Dexie schema v9、备份文档 v5／加密信封 v1 与原生 `manifest`／`pending` v1 均保持不变。`DrawingController` 启动 `validateOwnership` 对 `task.diagnostic`（穷尽键、`category` 白名单、整数 `httpStatus`、`reasonCode` 白名单）及 `task.responseText`／`result.responseText`（非空字符串、无 NUL、≤ `32,000` 码点、禁止显式 `undefined` 自有属性）执行严格纯校验，非法结构在恢复与清理前零写入拒绝并保留原始记录。服务端返回的未知或非白名单 `blockReason`／`finishReason` 及非 `STOP`／损坏载荷中的附带文本均在解析层脱敏丢弃。旧客户端不识别新增诊断类别、`reasonCode` 或 `responseText`，不承诺向旧客户端降级读取新任务或成果历史。
+
 ## Gemini Nano Banana 3 8K 与透明背景 #148（2026-12-09）
 
 `drawingResolutions` 新增 `"8K"`，`GeminiDrawingOptions` 新增可选 `background?: "transparent" | "opaque"`。缺失代表模型默认（省略 `imageConfig.background`），旧本机记录与旧备份纯读取不自动写回；`validGeminiDrawingOptions` 拒绝未知键、非法枚举与显式 `undefined` 自有属性。`dataPolicies.drawingGemini` 注册 `background: "backup"`，真实备份投影与 `readDrawingSettingsData` 共用策略。`src/drawing/controller.ts` 补齐启动 `validateOwnership` 与 `setDraft` 对 Gemini `aspectRatio` / `resolution` 枚举的纯校验；复用不含背景字段的旧 Gemini 历史时自动清除当前草稿的 `background` 覆盖。
@@ -169,7 +175,7 @@ Dexie v8、workspace／avatars 模块 v1（最低读者 1）、备份文档 v5�
 | [`settingsData.ts`](../src/drawing/settingsData.ts) | 绘图本机草稿、可移植设置和显式预设的共享纯克隆读入口 |
 | [`check-data-contracts.mjs`](../scripts/check-data-contracts.mjs) | 不运行应用、不读用户数据的 TypeScript AST 覆盖检查 |
 
-应用版本、Dexie schema、模块数据版本、备份文档版本、加密信封版本各自独立。当前新导出是文档 v5／信封 v1；连接模块 v6（最低读者 6，本机记录仍 v3）、绘图设置模块 v6（最低读者 6）、搜索模块 v5（最低读者 5）、chat 模块 v4（最低读者 4）、外观模块 v5（最低读者 5），其余当前备份模块 v1；排除于可移植备份的模块为 `general` v2、`drawingHistory` v4、`recovery` v1。`minimumReaderVersion` 表示最低模块读者，`requiredCapabilities` 表示读者必须明确支持的能力。基础七模块为 `chat`、`session`、`workspace`、`avatars`、`appearance`、`connections`、`search`；`drawing.settings`／`drawing.presets` 分别存在时必须声明 `drawingSettings`／`drawingPresets`，不能以缺失代表空数据。新导出包含两类；旧 v4 固定原七模块，禁止绘图扩展。
+应用版本、Dexie schema、模块数据版本、备份文档版本、加密信封版本各自独立。当前新导出是文档 v5／信封 v1；连接模块 v6（最低读者 6，本机记录仍 v3）、绘图设置模块 v6（最低读者 6）、搜索模块 v5（最低读者 5）、chat 模块 v4（最低读者 4）、外观模块 v5（最低读者 5），其余当前备份模块 v1；排除于可移植备份的模块为 `general` v2、`drawingHistory` v5、`recovery` v1。`minimumReaderVersion` 表示最低模块读者，`requiredCapabilities` 表示读者必须明确支持的能力。基础七模块为 `chat`、`session`、`workspace`、`avatars`、`appearance`、`connections`、`search`；`drawing.settings`／`drawing.presets` 分别存在时必须声明 `drawingSettings`／`drawingPresets`，不能以缺失代表空数据。新导出包含两类；旧 v4 固定原七模块，禁止绘图扩展。
 
 ## 注册所有持久入口
 

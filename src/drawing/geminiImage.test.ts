@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
-import { createGeminiImageTransport, ImageGenerationError, parseGeminiImages } from "./geminiImage";
-import { MAX_IMAGE_BYTES, MAX_IMAGE_RESPONSE_BODY_BYTES } from "./imageResponse";
+import { createGeminiImageTransport, ImageGenerationError, parseGeminiImages, parseGeminiResponse } from "./geminiImage";
+import { MAX_DRAWING_RESPONSE_TEXT_CODE_POINTS, MAX_IMAGE_BYTES, MAX_IMAGE_RESPONSE_BODY_BYTES } from "./imageResponse";
 import type { DrawingParameters } from "./types";
 import { geminiSafetyCategories, geminiSafetyThresholds } from "./geminiOptions";
 
@@ -60,7 +60,7 @@ describe("Gemini image protocol", () => {
       ...parameters, modelId: "gemini-nano-banana-3", aspectRatio: "1:8", resolution: "8K",
       gemini: { thinkingLevel: "high", background: "transparent" },
     }, "test", new AbortController().signal);
-    expect(result).toEqual([{ mime: "image/png", data: "AQID" }, { mime: "image/jpeg", data: "BAUG" }]);
+    expect(result).toEqual({ images: [{ mime: "image/png", data: "AQID" }, { mime: "image/jpeg", data: "BAUG" }] });
     expect(fetcher.mock.calls[0][0]).toBe("https://example.test/v1beta/models/gemini-nano-banana-3:generateContent");
     const request = JSON.parse(fetcher.mock.calls[0][1].body);
     expect(request.generationConfig).toEqual({
@@ -132,8 +132,8 @@ describe("Gemini image protocol", () => {
   it("uses the shared non-stream endpoint and key header, freezes a single request, maps only image parameters", async () => {
     const fetcher = vi.fn().mockResolvedValue(new Response(JSON.stringify(body)));
     const signal = new AbortController().signal;
-    const images = await createGeminiImageTransport(fetcher).generate(parameters, "synthetic-key", signal);
-    expect(images).toEqual([{ mime: "image/png", data: "AQID" }]);
+    const generated = await createGeminiImageTransport(fetcher).generate(parameters, "synthetic-key", signal);
+    expect(generated).toEqual({ images: [{ mime: "image/png", data: "AQID" }], responseText: "done" });
     expect(fetcher).toHaveBeenCalledOnce();
     const [url, init] = fetcher.mock.calls[0];
     expect(url).toBe("https://example.test/v1beta/models/gemini-image-test:generateContent");
@@ -146,16 +146,104 @@ describe("Gemini image protocol", () => {
     const fetcher = vi.fn().mockResolvedValue(new Response(JSON.stringify({ candidates: [{ finishReason: "STOP", content: { parts: [
       { thought: true, inlineData: image }, { inlineData: image }, { inline_data: { mime_type: "image/jpeg", data: "BAUG" } },
     ] } }] })));
-    expect(await createGeminiImageTransport(fetcher).generate({ ...parameters, aspectRatio: "auto", resolution: "auto" }, "test", new AbortController().signal)).toHaveLength(2);
+    const generated = await createGeminiImageTransport(fetcher).generate({ ...parameters, aspectRatio: "auto", resolution: "auto" }, "test", new AbortController().signal);
+    expect(generated.images).toHaveLength(2);
+    expect(generated.responseText).toBeUndefined();
     expect(JSON.parse(fetcher.mock.calls[0][1].body).generationConfig).not.toHaveProperty("imageConfig");
   });
+  it("extracts non-thought Gemini text alongside images and on text-only STOP, normalizes line endings, bounds length, and excludes non-STOP or malformed payloads", () => {
+    const mixed = parseGeminiResponse({ candidates: [{ finishReason: "STOP", content: { parts: [
+      { thought: true, text: "hidden internal thought" },
+      { text: "  **正面设定**\r\n主色：深蓝  " },
+      { text: "\n辅色：香槟金" },
+      { inlineData: image },
+      { text: "背面披风可拆卸\u0000\r" },
+    ] } }] });
+    expect(mixed).toEqual({
+      images: [{ mime: "image/png", data: "AQID" }],
+      responseText: "**正面设定**\n主色：深蓝  \n辅色：香槟金\n\n背面披风可拆卸",
+    });
+
+    const whitespaceOnly = parseGeminiResponse({ candidates: [{ finishReason: "STOP", content: { parts: [{ text: " \r\n\t " }, { inlineData: image }] } }] });
+    expect(whitespaceOnly).toEqual({ images: [{ mime: "image/png", data: "AQID" }] });
+    expect(whitespaceOnly).not.toHaveProperty("responseText");
+
+    const oversized = "设🎨".repeat(MAX_DRAWING_RESPONSE_TEXT_CODE_POINTS);
+    const truncated = parseGeminiResponse({ candidates: [{ finishReason: "STOP", content: { parts: [{ text: oversized }, { inlineData: image }] } }] });
+    expect(Array.from(truncated.responseText!).length).toBeLessThanOrEqual(MAX_DRAWING_RESPONSE_TEXT_CODE_POINTS);
+    expect(truncated.responseText).toContain("…（返回文字过长，已截断）");
+
+    try {
+      parseGeminiResponse({ candidates: [{ finishReason: "STOP", content: { parts: [
+        { thought: true, text: "hidden thought" },
+        { text: "请补充角色的服装时代背景后再生成设定图。" },
+      ] } }] });
+      throw new Error("expected ImageGenerationError");
+    } catch (error) {
+      expect(error).toMatchObject({
+        category: "no-image",
+        reasonCode: "TEXT_ONLY_RESPONSE",
+        responseText: "请补充角色的服装时代背景后再生成设定图。",
+      });
+    }
+
+    for (const nonTextCapture of [
+      { candidates: [{ finishReason: "IMAGE_SAFETY", content: { parts: [{ text: "untrusted safety text" }] } }] },
+      { candidates: [{ finishReason: "STOP", content: { parts: [{ text: "note" }, { inlineData: { mimeType: "image/png", data: "bad!" } }] } }] },
+    ]) {
+      try {
+        parseGeminiResponse(nonTextCapture);
+        throw new Error("expected ImageGenerationError");
+      } catch (error) {
+        expect((error as ImageGenerationError).responseText).toBeUndefined();
+      }
+    }
+  });
   it.each([
-    [null, "无效响应"], [{ candidates: [] }, "候选"], [{ promptFeedback: { blockReason: "SAFETY" } }, "拦截"],
-    [{ candidates: [{ finishReason: "SAFETY" }] }, "拦截"], [{ candidates: [{ content: { parts: [{ text: "cannot" }] } }] }, "未返回图片"],
-    [{ candidates: [{ content: { parts: [{ inlineData: { mimeType: "image/svg+xml", data: "AQID" } }] } }] }, "无效"],
-    [{ candidates: [{ content: { parts: [{ inlineData: { mimeType: "image/png", data: "bad!" } }] } }] }, "无效"],
-  ])("rejects blocked/no image/malformed results without fallback", (value, message) => {
-    expect(() => parseGeminiImages(value)).toThrow(message as string);
+    [null, "无效响应", undefined, undefined],
+    [{ error: { message: "synthetic-secret" } }, "错误", "rejected", undefined],
+    [{ candidates: [] }, "候选", "no-image", "EMPTY_CANDIDATES"],
+    [{ candidates: [{}, {}] }, "候选", undefined, undefined],
+    [{ promptFeedback: { blockReason: "SAFETY" } }, "拦截", "safety-blocked", "PROMPT_BLOCKED_SAFETY"],
+    [{ promptFeedback: { blockReason: "PROHIBITED_CONTENT" } }, "拦截", "safety-blocked", "PROMPT_BLOCKED_PROHIBITED_CONTENT"],
+    [{ promptFeedback: { blockReason: "IMAGE_SAFETY" } }, "拦截", "safety-blocked", "PROMPT_BLOCKED_IMAGE_SAFETY"],
+    [{ candidates: [{ finishReason: "SAFETY" }] }, "拦截", "safety-blocked", "SAFETY"],
+    [{ candidates: [{ finishReason: "IMAGE_SAFETY" }] }, "拦截", "safety-blocked", "IMAGE_SAFETY"],
+    [{ candidates: [{ finishReason: "IMAGE_PROHIBITED_CONTENT" }] }, "拦截", "safety-blocked", "IMAGE_PROHIBITED_CONTENT"],
+    [{ candidates: [{ finishReason: "IMAGE_RECITATION" }] }, "拦截", "safety-blocked", "IMAGE_RECITATION"],
+    [{ candidates: [{ finishReason: "IMAGE_OTHER" }] }, "生图异常中断", "generation-interrupted", "IMAGE_OTHER"],
+    [{ candidates: [{ finishReason: "MAX_TOKENS" }] }, "长度上限", "generation-interrupted", "MAX_TOKENS"],
+    [{ candidates: [{ finishReason: "NO_IMAGE" }] }, "未产出图片", "no-image", "NO_IMAGE"],
+    [{ candidates: [{ finishReason: "STOP", content: {} }] }, "未返回图片", "no-image", "EMPTY_CONTENT"],
+    [{ candidates: [{ content: { parts: [{ thought: true, text: "internal" }] } }] }, "未返回图片", "no-image", "EMPTY_CONTENT"],
+    [{ candidates: [{ content: { parts: [{ text: "cannot" }] } }] }, "未返回图片", "no-image", "TEXT_ONLY_RESPONSE"],
+    [{ candidates: [{ content: { parts: [{ inlineData: { mimeType: "image/svg+xml", data: "AQID" } }] } }] }, "无效", undefined, undefined],
+    [{ candidates: [{ content: { parts: [{ inlineData: { mimeType: "image/png", data: "bad!" } }] } }] }, "无效", undefined, undefined],
+  ])("rejects blocked/no image/malformed results without fallback", (value, message, category, reasonCode) => {
+    try {
+      parseGeminiImages(value);
+      throw new Error("expected ImageGenerationError");
+    } catch (error) {
+      expect(error).toBeInstanceOf(ImageGenerationError);
+      expect((error as Error).message).toContain(message as string);
+      expect((error as ImageGenerationError).category).toBe(category);
+      expect((error as ImageGenerationError).reasonCode).toBe(reasonCode);
+    }
+  });
+  it.each(["sk-secret-relay-echo", "__proto__", "constructor", "toString"])("redacts unknown blockReason/finishReason %s without echoing raw values", raw => {
+    for (const payload of [
+      { promptFeedback: { blockReason: raw } },
+      { candidates: [{ finishReason: raw }] },
+    ]) {
+      try {
+        parseGeminiImages(payload);
+        throw new Error("expected ImageGenerationError");
+      } catch (error) {
+        expect(error).toBeInstanceOf(ImageGenerationError);
+        expect((error as Error).message).not.toContain("sk-secret");
+        expect((error as ImageGenerationError).reasonCode).toBeUndefined();
+      }
+    }
   });
   it.each([400, 429, 500])("never retries HTTP %s or exposes server echoes", async status => {
     const fetcher = vi.fn().mockResolvedValue(new Response("synthetic-secret-key private prompt", { status }));

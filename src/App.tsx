@@ -208,6 +208,7 @@ function App({ general, registerExitGuard, installUpdate, settingsRequest = 0 }:
           onReuse={id => void drawing.controller.reuse(id)}
           onReuseTask={id => void drawing.controller.reuseTask(id)}
           onCopyTaskPrompt={id => void drawing.controller.copyTaskPrompt(id)}
+          onCopyTaskText={id => void drawing.controller.copyTaskText(id)}
           presets={drawing.presets} presetsBusy={drawing.presetsBusy}
           onApplyPreset={drawing.controller.applyPreset} onCreatePreset={drawing.controller.createPreset}
           onUpdatePreset={drawing.controller.updatePreset} onDeletePreset={drawing.controller.deletePreset}
@@ -215,7 +216,8 @@ function App({ general, registerExitGuard, installUpdate, settingsRequest = 0 }:
           readThumbnail={drawing.controller.readThumbnail} onPreviewActive={drawing.setPreviewActive}
           onDeleteResults={ids => void drawing.controller.deleteResults(ids)}
           onExportResults={(ids, withParameters, original) => void drawing.controller.exportResults(ids, withParameters, original)}
-          onCopyPrompt={id => void drawing.controller.copyPrompt(id)} notice={drawing.notice} closing={drawing.closing}
+          onCopyPrompt={id => void drawing.controller.copyPrompt(id)}
+          onCopyResultText={id => void drawing.controller.copyResultText(id)} notice={drawing.notice} closing={drawing.closing}
           referencesBusy={drawing.referencesBusy} onAddReferences={files => void drawing.controller.addReferences(files)}
           onRemoveReference={id => void drawing.controller.removeReference(id)}
           onMoveReference={(id, direction) => void drawing.controller.moveReference(id, direction)}

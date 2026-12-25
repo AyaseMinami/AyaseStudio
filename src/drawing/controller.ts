@@ -1,6 +1,7 @@
 import type { ConnectionSettingsState } from "../chat/settings";
 import { getDrawingTarget } from "../chat/settings";
 import { drawingAspectRatios, drawingResolutions, ImageGenerationError, validateDrawingParameters } from "./geminiImage";
+import { validDrawingResponseText } from "./imageResponse";
 import { openAIDrawingParameters, validOpenAIDrawingOptions, validateOpenAIImagesParameters } from "./openaiImages";
 import { initialGrokDrawingOptions, validGrokDrawingOptions, validateGrokImagesParameters } from "./grokImages";
 import { initialSeedreamDrawingOptions, validSeedreamDrawingOptions, validateSeedreamImagesParameters } from "./seedreamImages";
@@ -13,8 +14,8 @@ import { dataPolicies } from "../storage/dataPolicies";
 import { readDrawingDraftData } from "./settingsData";
 import type { DrawingRepository, DrawingSnapshot } from "./repository";
 import type { DrawingPresetInput, DrawingPresetRepository, DrawingPromptPreset } from "./presets";
-import { initialDrawingDraft, type DrawingDraft, type DrawingTask, type DrawingResult, type DrawingFiles,
-  type DrawingImageInput, type ImageGenerationTransport, type DrawingParameters, type DrawingReference, type DrawingReferenceSelection, type DrawingRecovery } from "./types";
+import { drawingDiagnosticCategories, drawingDiagnosticReasonCodes, initialDrawingDraft, type DrawingDraft, type DrawingTask, type DrawingResult, type DrawingFiles,
+  type DrawingGenerationOutput, type DrawingImageInput, type ImageGenerationTransport, type DrawingParameters, type DrawingReference, type DrawingReferenceSelection, type DrawingRecovery } from "./types";
 
 export interface DrawingState {
   draft: DrawingDraft;
@@ -58,6 +59,11 @@ function permanentSaveError(error: unknown): string | undefined {
   if (code === "drawing-corrupt") return "绘图服务返回的图片内容损坏或格式不受支持，已中止保存；不会自动重发。";
   return undefined;
 }
+function withoutResponseText(task: DrawingTask): DrawingTask {
+  if (!("responseText" in task)) return task;
+  const { responseText: _discarded, ...rest } = task;
+  return rest;
+}
 
 function validateOwnership(saved: DrawingSnapshot): void {
   const fields = (value: object, policy: object) => {
@@ -68,6 +74,7 @@ function validateOwnership(saved: DrawingSnapshot): void {
     if (!item || typeof item.reference !== "string" || !/^drawing\/[^/]+\/[^/]+$/.test(item.reference) ||
       typeof item.id !== "string" || !item.id || !Number.isFinite(item.size) || item.size <= 0 ||
       !Number.isFinite(item.width) || item.width <= 0 || !Number.isFinite(item.height) || item.height <= 0 || typeof item.mime !== "string" ||
+      (result && "responseText" in item && !validDrawingResponseText((item as DrawingResult).responseText)) ||
       (!result && (typeof (item as DrawingReference).name !== "string" || ((item as DrawingReference).digest !== undefined && typeof (item as DrawingReference).digest !== "string"))))
       throw new Error("Damaged drawing ownership");
   };
@@ -99,6 +106,7 @@ function validateOwnership(saved: DrawingSnapshot): void {
     fields(task, dataPolicies.drawingTasks);
     for (const [key, value] of Object.entries(task)) if (!["parameters", "recovery", "diagnostic"].includes(key) && value !== undefined
       && (key === "queueOrder" ? !Number.isFinite(value) : typeof value !== "string")) throw new Error("Invalid drawing task structure");
+    if ("responseText" in task && !validDrawingResponseText(task.responseText)) throw new Error("Invalid drawing response text");
     if (task.recovery !== undefined) {
       fields(task.recovery, { total: 1, durable: 1, memory: 1, lost: 1, unverified: 1 });
       if (!Number.isInteger(task.recovery.total) || task.recovery.total < 0 ||
@@ -106,8 +114,11 @@ function validateOwnership(saved: DrawingSnapshot): void {
         (task.recovery.unverified !== undefined && typeof task.recovery.unverified !== "boolean")) throw new Error("Invalid drawing recovery structure");
     }
     if (task.diagnostic !== undefined) {
-      fields(task.diagnostic, { category: 1, httpStatus: 1 });
-      if (typeof task.diagnostic.category !== "string" || (task.diagnostic.httpStatus !== undefined && !Number.isInteger(task.diagnostic.httpStatus))) throw new Error("Invalid drawing diagnostic structure");
+      fields(task.diagnostic, dataPolicies.drawingDiagnostic);
+      if (!(drawingDiagnosticCategories as readonly string[]).includes(task.diagnostic.category)
+        || (task.diagnostic.httpStatus !== undefined && !Number.isInteger(task.diagnostic.httpStatus))
+        || ("reasonCode" in task.diagnostic && !(drawingDiagnosticReasonCodes as readonly unknown[]).includes(task.diagnostic.reasonCode)))
+        throw new Error("Invalid drawing diagnostic structure");
     }
     if (!task.id || !["queued", "preparing", "dispatching", "running", "saving", "completed", "failed", "cancelled", "unknown", "save-failed"].includes(task.status))
       throw new Error("Unknown drawing task ownership");
@@ -120,7 +131,7 @@ function validateOwnership(saved: DrawingSnapshot): void {
   }
 }
 
-function awaitImages(request: Promise<DrawingImageInput[]>, signal: AbortSignal): Promise<DrawingImageInput[]> {
+function awaitGeneration(request: Promise<DrawingImageInput[] | DrawingGenerationOutput>, signal: AbortSignal): Promise<DrawingImageInput[] | DrawingGenerationOutput> {
   return new Promise((resolve, reject) => {
     const abort = () => reject(new ImageGenerationError("请求已停止，服务端结果未知。", "unknown"));
     signal.addEventListener("abort", abort, { once: true });
@@ -192,12 +203,13 @@ export class DrawingController {
         }
         const recovery = files ? undefined : await this.inspectRecovery(task);
         const unknown = possiblySent && !recovery?.total;
-        const updated: DrawingTask = { ...task, updatedAt: this.now(), status: files ? "completed" : unknown ? "unknown" : "save-failed",
+        const updated: DrawingTask = { ...(unknown ? withoutResponseText(task) : task), updatedAt: this.now(), status: files ? "completed" : unknown ? "unknown" : "save-failed",
           recovery: files || unknown ? undefined : recovery,
           diagnostic: files ? undefined : { category: unknown ? "network-unknown" : "local-file" },
           error: files ? undefined : unknown ? "上次请求可能已发出，结果未知；不会自动重发。" : "上次图片未完成本地保存；若原始响应已丢失，无法重新保存。" };
         if (files) {
-          const recovered = files.map(file => ({ ...file, taskId: task.id, createdAt: task.createdAt, parameters: task.parameters }));
+          const recovered: DrawingResult[] = files.map(file => ({ ...file, taskId: task.id, createdAt: task.createdAt, parameters: task.parameters,
+            ...(updated.responseText !== undefined ? { responseText: updated.responseText } : {}) }));
           await this.dependencies.repository.complete(updated, recovered);
           results = [...results.filter(result => result.taskId !== task.id), ...recovered];
         } else await this.dependencies.repository.saveTask(updated);
@@ -714,12 +726,18 @@ export class DrawingController {
       task = { ...task, status: "running" };
       // The durable dispatching marker already covers a crash; running is a UI stage.
       this.publish({ tasks: [task, ...this.state.tasks.filter(item => item.id !== task.id)] });
-      const images = await awaitImages(references.length ? transport.generate(parameters, key, active.controller.signal, references)
+      const generated = await awaitGeneration(references.length ? transport.generate(parameters, key, active.controller.signal, references)
         : transport.generate(parameters, key, active.controller.signal), active.controller.signal);
       if (active.controller.signal.aborted) throw new ImageGenerationError("请求已停止，服务端结果未知。", "unknown");
+      const { images, responseText } = Array.isArray(generated) ? { images: generated, responseText: undefined } : generated;
+      if (responseText !== undefined && !validDrawingResponseText(responseText)) {
+        throw new ImageGenerationError("绘图服务返回的文本无效或超出限制。");
+      }
       active.saving = true;
       this.unsaved.set(task.id, images);
-      task = { ...task, status: "saving", updatedAt: this.now(), recovery: { total: images.length, durable: [], memory: images.map((_, index) => index), lost: [] } };
+      task = { ...withoutResponseText(task), status: "saving", updatedAt: this.now(),
+        ...(responseText !== undefined ? { responseText } : {}),
+        recovery: { total: images.length, durable: [], memory: images.map((_, index) => index), lost: [] } };
       this.publish({ tasks: [task, ...this.state.tasks.filter(item => item.id !== task.id)] });
       // A DB fault must not prevent durable receipt of already returned pixels.
       try { await this.saveTask(task); } catch { /* dispatching remains conservative on restart */ }
@@ -730,11 +748,17 @@ export class DrawingController {
         const status = permanent ? "failed"
           : active.saving ? "save-failed" : active.controller.signal.aborted ? active.sent ? "unknown" : "cancelled"
           : error instanceof ImageGenerationError ? error.outcome : active.sent ? "unknown" : "failed";
-        task = { ...task, status, updatedAt: this.now(), finishedAt: this.now(),
+        const forwardErrorDetail = !permanent && !active.saving && !active.controller.signal.aborted && error instanceof ImageGenerationError;
+        const errorResponseText = forwardErrorDetail && error.reasonCode === "TEXT_ONLY_RESPONSE"
+          && error.responseText !== undefined && validDrawingResponseText(error.responseText)
+          ? error.responseText : undefined;
+        task = { ...(permanent ? withoutResponseText(task) : task), status, updatedAt: this.now(), finishedAt: this.now(),
+          ...(errorResponseText !== undefined ? { responseText: errorResponseText } : {}),
           recovery: active.saving && !permanent ? await this.inspectRecovery(task) : undefined,
           diagnostic: { category: permanent ? "invalid-response" : active.saving ? "local-file" : active.controller.signal.aborted ? "cancelled"
             : error instanceof ImageGenerationError ? error.category ?? (error.outcome === "unknown" ? "network-unknown" : active.sent ? "invalid-response" : "configuration") : active.sent ? "network-unknown" : "local-state",
-            ...(error instanceof ImageGenerationError && error.httpStatus ? { httpStatus: error.httpStatus } : {}) },
+            ...(forwardErrorDetail && error.httpStatus ? { httpStatus: error.httpStatus } : {}),
+            ...(forwardErrorDetail && error.reasonCode ? { reasonCode: error.reasonCode } : {}) },
           error: permanent ?? (active.saving ? "图片已返回，但本地保存未完成。请检查任务原输出目录的磁盘连接、空间和写入权限，再重试本地保存；不会重新请求服务。更改输出目录仅影响新任务。若暂存也失败，图片仅在内存，退出后可能丢失。"
           : error instanceof ImageGenerationError ? error.message : active.sent ? "请求结果未知；不会自动重发。" : "本地任务登记失败，未发起生成请求。") };
         this.publish({ error: task.error ?? null });
@@ -765,7 +789,8 @@ export class DrawingController {
     // Native files are durable now; DB failure no longer needs a full response in memory.
     this.unsaved.delete(task.id);
     const completed: DrawingTask = { ...task, status: "completed", updatedAt: this.now(), finishedAt: this.now(), error: undefined, recovery: undefined, diagnostic: undefined };
-    const results = files.map(file => ({ ...file, taskId: task.id, createdAt: task.createdAt, parameters: task.parameters }));
+    const results: DrawingResult[] = files.map(file => ({ ...file, taskId: task.id, createdAt: task.createdAt, parameters: task.parameters,
+      ...(completed.responseText !== undefined ? { responseText: completed.responseText } : {}) }));
     await this.dependencies.repository.complete(completed, results);
     this.publish({ tasks: [completed, ...this.state.tasks.filter(item => item.id !== task.id)],
       results: [...results, ...this.state.results.filter(item => item.taskId !== task.id)], selectedResultId: results[0].id });
@@ -799,7 +824,7 @@ export class DrawingController {
       } catch (error) {
         const permanent = error instanceof PermanentSaveValidationError ? error.message : undefined;
         if (permanent) this.unsaved.delete(id);
-        const failed: DrawingTask = { ...task, status: permanent ? "failed" : "save-failed", updatedAt: this.now(),
+        const failed: DrawingTask = { ...(permanent ? withoutResponseText(task) : task), status: permanent ? "failed" : "save-failed", updatedAt: this.now(),
           ...(permanent ? { finishedAt: this.now(), recovery: undefined, diagnostic: { category: "invalid-response" as const }, error: permanent }
             : { recovery: await this.inspectRecovery(task), diagnostic: { category: "local-file" as const }, error: "本地保存仍未完成；原始响应丢失时无法恢复，未重新请求服务。" }) };
         this.publish({ error: failed.error ?? null });
@@ -883,9 +908,23 @@ export class DrawingController {
     const task = this.state.tasks.find(item => item.id === id);
     if (task) await this.copyPromptText(task.parameters.prompt);
   };
+  copyResultText = async (id: string): Promise<void> => {
+    if (!this.state.ready || this.state.closing) return;
+    const result = this.state.results.find(item => item.id === id);
+    if (result?.responseText) await this.copyResponseTextValue(result.responseText);
+  };
+  copyTaskText = async (id: string): Promise<void> => {
+    if (!this.state.ready || this.state.closing) return;
+    const task = this.state.tasks.find(item => item.id === id);
+    if (task?.responseText) await this.copyResponseTextValue(task.responseText);
+  };
   private async copyPromptText(prompt: string): Promise<void> {
     try { await navigator.clipboard.writeText(prompt); this.publish({ notice: "提示词已复制。", error: null }); }
     catch { this.publish({ error: "提示词复制失败，请检查剪贴板权限。" }); }
+  }
+  private async copyResponseTextValue(text: string): Promise<void> {
+    try { await navigator.clipboard.writeText(text); this.publish({ notice: "模型返回文字已复制。", error: null }); }
+    catch { this.publish({ error: "返回文字复制失败，请检查剪贴板权限。" }); }
   }
   export = (id: string): Promise<void> => this.exportResults([id], false);
   exportResults = (ids: string[], withParameters: boolean, original = false): Promise<void> => this.managementCommand(async () => {

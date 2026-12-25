@@ -2,12 +2,36 @@ import type { DrawingDiagnostic } from "./types";
 
 export class ImageGenerationError extends Error {
   constructor(message: string, readonly outcome: "failed" | "unknown" = "failed",
-    readonly category?: DrawingDiagnostic["category"], readonly httpStatus?: number) { super(message); }
+    readonly category?: DrawingDiagnostic["category"], readonly httpStatus?: number,
+    readonly reasonCode?: DrawingDiagnostic["reasonCode"], readonly responseText?: string) { super(message); }
 }
 
 export const MAX_IMAGE_BYTES = 96 * 1024 * 1024;
 export const MAX_TASK_IMAGE_BYTES = 192 * 1024 * 1024;
 export const MAX_IMAGE_RESPONSE_BODY_BYTES = 260 * 1024 * 1024;
+export const MAX_DRAWING_RESPONSE_TEXT_CODE_POINTS = 32_000;
+const responseTextTruncationSuffix = "\n\n…（返回文字过长，已截断）";
+
+export function normalizeDrawingResponseText(blocks: readonly string[]): string | undefined {
+  const normalized = blocks
+    .map(block => block.replace(/\u0000/g, "").replace(/\r\n?/g, "\n").trim())
+    .filter(Boolean)
+    .join("\n\n");
+  if (!normalized) return undefined;
+  if (normalized.length <= MAX_DRAWING_RESPONSE_TEXT_CODE_POINTS) return normalized;
+  const codePoints = Array.from(normalized);
+  if (codePoints.length <= MAX_DRAWING_RESPONSE_TEXT_CODE_POINTS) return normalized;
+  const limit = MAX_DRAWING_RESPONSE_TEXT_CODE_POINTS - Array.from(responseTextTruncationSuffix).length;
+  return `${codePoints.slice(0, limit).join("").trimEnd()}${responseTextTruncationSuffix}`;
+}
+
+export function validDrawingResponseText(value: unknown): value is string {
+  if (typeof value !== "string" || value.length > MAX_DRAWING_RESPONSE_TEXT_CODE_POINTS * 2
+    || value.includes("\u0000") || !value.trim().length) return false;
+  let count = 0;
+  for (const _character of value) if (++count > MAX_DRAWING_RESPONSE_TEXT_CODE_POINTS) return false;
+  return true;
+}
 const maxEncodedImageLength = Math.ceil(MAX_IMAGE_BYTES / 3) * 4;
 const base64Alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 

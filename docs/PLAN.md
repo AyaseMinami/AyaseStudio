@@ -1,5 +1,9 @@
 # Ayase Studio v0.1 Plan
 
+## Gemini 绘图诊断细分与模型返回文字保存展示 #150（2026-12-25）
+
+按用户确认口径实施 `#150`：将 `gemini-image` HTTP 200 无图结果细分为安全／合规／版权拦截（`"safety-blocked"`）、服务端生图异常中断（`"generation-interrupted"`，含 `IMAGE_OTHER`／`MAX_TOKENS`）与服务未返回图片（`"no-image"`，含 `NO_IMAGE`／`EMPTY_CANDIDATES`／`TEXT_ONLY_RESPONSE`／`EMPTY_CONTENT`），在任务列表主提示与展开「诊断详情」按闭合自有属性白名单展示具体结束／拦截原因，未知中转枚举严格脱敏不回显；同时采集 HTTP 200 `STOP` 候选中的非思考返回文字（`responseText`，`<= 32,000` Unicode 码点），随成功任务／成果（含 `save-failed` 重试与崩溃重启恢复继承）及 `TEXT_ONLY_RESPONSE` 失败任务一并持久化，在预览区与任务列表通过 `SafeMarkdown` 渲染并提供一键复制，排除于 PNG 参数导出、重新生成及可移植 `.ayase` 备份；排除于备份的 `drawingHistory` 模块升至 v5，旧本机记录继续零写回兼容读取。已完成全量自动化门禁、内置隔离浏览器视觉验收与独立只读审查。
+
 ## 正式版 `0.1.0` 发布前最终评估与整改 #106（2026-11-27）
 
 按双 Agent 交叉复核并经用户拍板的 [#106 正式版发布前方案](ISSUE-106-PRE-RELEASE-PLAN.md) 在本地完成 WP1–WP5 全量施工：修复 `B1`–`B4` + `C1`（启动备份恢复日志严格校验、聊天/模型目录禁止 HTTP 重定向、外部搜索续轮 `replayScope` 透传、35 个主窗口 Tauri 命令门禁与托盘发布源收紧、Windows `file_safety` 按 Reparse Tag 放行 WOF/Cloud 非链接文件）、修复 `M1`–`M7` 全部 P2 缺陷与可选加固、将便携 `.ayase` 备份上限翻倍至 `96 / 160 / 256 MiB` 并收窄维护页结果态内存（`M8a`）、清理死代码/重复校验/CI 冗余与全部 Rust Clippy 告警、撰写随包分发的 `THIRD-PARTY-NOTICES.txt`、补齐 `Beta → Stable` 安装器策略矩阵并将 5 处版本源与文档对齐至 `0.1.0`。完工并经完整自动化门禁与独立只读复核后停靠汇报，不自动提交、推送、构建发布或关闭 `#106`；精确候选包的 Windows 实机验收仍为正式发布前的必要人工门禁。
